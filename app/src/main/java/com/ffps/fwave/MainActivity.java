@@ -147,6 +147,13 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         cameraFrame.addView(new PreviewBorder(this), new FrameLayout.LayoutParams(-1, -1));
         cameraFrame.setElevation(dp(8));
         root.addView(cameraFrame, cameraParams);
+        cameraFrame.post(() -> {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) cameraFrame.getLayoutParams();
+            lp.gravity = Gravity.TOP | Gravity.LEFT;
+            lp.leftMargin = Math.max(0, root.getWidth() - cameraFrame.getWidth() - dp(12));
+            lp.topMargin = dp(12);
+            cameraFrame.setLayoutParams(lp);
+        });
         glView.setOnTouchListener((view, event) -> {
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
@@ -797,12 +804,13 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         double pOld2 = match.x2 * rux + match.y2 * ruy;
         double refinedLo = Math.min(Math.min(pOld1,pOld2), Math.min(lo,hi));
         double refinedHi = Math.max(Math.max(pOld1,pOld2), Math.max(lo,hi));
-        match.x1 = (float)(rux * refinedLo + rnx * refinedOffset);
-        match.y1 = (float)(ruy * refinedLo + rny * refinedOffset);
-        match.x2 = (float)(rux * refinedHi + rnx * refinedOffset);
-        match.y2 = (float)(ruy * refinedHi + rny * refinedOffset);
-        match.support = Math.min(100, match.support + 1);
-        wallCache.put(matchKey, match);
+        WallSegment refined = new WallSegment(
+                (float)(rux * refinedLo + rnx * refinedOffset),
+                (float)(ruy * refinedLo + rny * refinedOffset),
+                (float)(rux * refinedHi + rnx * refinedOffset),
+                (float)(ruy * refinedHi + rny * refinedOffset));
+        refined.support = Math.min(100, match.support + 1);
+        wallCache.put(matchKey, refined);
     }
 
     @Override protected void onResume() {
