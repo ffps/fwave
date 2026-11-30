@@ -51,6 +51,7 @@ import android.widget.LinearLayout;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
+import androidx.compose.ui.platform.ComposeView;
 import com.google.ar.core.ArCoreApk;
 import com.google.ar.core.Config;
 import com.google.ar.core.CameraConfig;
@@ -79,9 +80,7 @@ import javax.microedition.khronos.opengles.GL10;
 public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private static final int CAMERA_REQUEST = 10;
     private GLSurfaceView glView;
-    private TextView signalText, statusText, mapText;
-    private Button startStopButton;
-    private LinearLayout rootLayout;
+    private FwaveUiState uiState;
     private SharedPreferences preferences;
     private float cornerExtension = 1.4f;
     private boolean wallpaperColors = true;
@@ -90,8 +89,6 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private JSONObject exportPending;
     private final StringBuilder diagnosticLog = new StringBuilder();
     private MapView mapView;
-    private FrameLayout cameraFrame;
-    private float cameraDragX, cameraDragY;
     private int cameraTextureId;
     private boolean textureAssigned;
     private boolean activityResumed;
@@ -157,242 +154,92 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     }
 
     private void buildUi() {
-        FrameLayout root = new FrameLayout(this);
-        rootLayout = new LinearLayout(this);
-        rootLayout.setOrientation(LinearLayout.VERTICAL);
-        rootLayout.setBackgroundColor(Color.TRANSPARENT);
         mapView = new MapView(this);
-        root.addView(mapView, new FrameLayout.LayoutParams(-1, -1));
-
         glView = new GLSurfaceView(this);
         glView.setEGLContextClientVersion(2);
         glView.setRenderer(this);
         glView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
-        cameraFrame = new FrameLayout(this);
-        FrameLayout.LayoutParams cameraParams = new FrameLayout.LayoutParams(dp(124), dp(176), Gravity.BOTTOM | Gravity.RIGHT);
-        cameraParams.setMargins(0, 0, dp(12), dp(12));
         glView.setZOrderMediaOverlay(true);
-        GradientDrawable previewShape = new GradientDrawable();
-        previewShape.setColor(Color.TRANSPARENT);
-        previewShape.setCornerRadius(dp(12));
-        glView.setBackground(previewShape);
-        glView.setClipToOutline(true);
-        cameraFrame.addView(glView, new FrameLayout.LayoutParams(-1, -1));
-        cameraFrame.addView(new PreviewBorder(this), new FrameLayout.LayoutParams(-1, -1));
-        cameraFrame.setElevation(dp(8));
-        root.addView(cameraFrame, cameraParams);
-        glView.setOnTouchListener((view, event) -> {
-            switch (event.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    FrameLayout.LayoutParams startLp = (FrameLayout.LayoutParams) cameraFrame.getLayoutParams();
-                    startLp.gravity = Gravity.TOP | Gravity.LEFT;
-                    startLp.leftMargin = cameraFrame.getLeft(); startLp.topMargin = cameraFrame.getTop();
-                    startLp.rightMargin = 0; startLp.bottomMargin = 0;
-                    cameraFrame.setLayoutParams(startLp);
-                    cameraDragX = event.getRawX(); cameraDragY = event.getRawY(); return true;
-                case MotionEvent.ACTION_MOVE:
-                    float dx = event.getRawX() - cameraDragX, dy = event.getRawY() - cameraDragY;
-                    FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) cameraFrame.getLayoutParams();
-                    lp.gravity = Gravity.TOP | Gravity.LEFT;
-                    lp.leftMargin = Math.max(0, Math.min(root.getWidth() - cameraFrame.getWidth(), lp.leftMargin + Math.round(dx)));
-                    lp.topMargin = Math.max(dp(4), Math.min(root.getHeight() - cameraFrame.getHeight() - dp(12), lp.topMargin + Math.round(dy)));
-                    cameraFrame.setLayoutParams(lp); cameraDragX = event.getRawX(); cameraDragY = event.getRawY(); return true;
-                default: return true;
-            }
-        });
-
-        LinearLayout top = new LinearLayout(this);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setPadding(dp(16), 0, dp(8), 0);
-        top.setBackgroundColor(0xee14252c);
-        ImageView icon = new ImageView(this);
-        icon.setImageResource(R.mipmap.ic_launcher);
-        top.addView(icon, new LinearLayout.LayoutParams(dp(34), dp(34)));
-        TextView title = text("fWave", 20, Color.WHITE);
-        title.setTypeface(null, Typeface.BOLD);
-        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, -2, 1);
-        titleLp.leftMargin = dp(12); top.addView(title, titleLp);
-        TextView menu = text("⋮", 30, Color.WHITE);
-        menu.setGravity(Gravity.CENTER);
-        top.addView(menu, new LinearLayout.LayoutParams(dp(44), dp(52)));
-        menu.setOnClickListener(v -> showMainMenu(menu));
-        rootLayout.addView(top, new LinearLayout.LayoutParams(-1, dp(56)));
-        root.addView(rootLayout, new FrameLayout.LayoutParams(-1, -1));
-
-        mapText = text("Обходов: 0   Точек: 0", 12, Color.WHITE);
-        mapText.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
-        mapText.setPadding(dp(12), dp(7), dp(12), dp(7));
-        mapText.setBackground(roundPanel(0xb8203038));
-        FrameLayout.LayoutParams statsLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.RIGHT);
-        statsLp.setMargins(0, dp(66), dp(12), 0);
-        root.addView(mapText, statsLp);
-
-        signalText = text("— dB", 16, Color.WHITE);
-        signalText.setGravity(Gravity.CENTER);
-        signalText.setTypeface(null, Typeface.BOLD);
-        signalText.setPadding(dp(15), dp(10), dp(15), dp(10));
-        signalText.setBackground(roundPanel(0xb8203038));
-        FrameLayout.LayoutParams signalLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.LEFT);
-        signalLp.setMargins(dp(12), 0, 0, dp(12));
-        root.addView(signalText, signalLp);
-
-        LinearLayout panel = new LinearLayout(this);
-        panel.setPadding(dp(14), dp(5), dp(14), dp(12));
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackgroundColor(0xee0c171d);
-        statusText = text("", 12, 0xffb8c8ce);
-        statusText.setVisibility(View.GONE);
-        startStopButton = new Button(this);
-        startStopButton.setAllCaps(false);
-        startStopButton.setText("СТАРТ");
-        startStopButton.setTextSize(16);
-        startStopButton.setTypeface(null, Typeface.BOLD);
-        startStopButton.setTextColor(Color.WHITE);
-        startStopButton.setPadding(dp(28), dp(8), dp(28), dp(8));
-        startStopButton.setBackground(roundButton(0xff01a98f));
-        startStopButton.setOnClickListener(v -> { if (passActive) finishPass(); else setAnchor(); });
-        LinearLayout.LayoutParams buttonLp = new LinearLayout.LayoutParams(dp(150), dp(48));
-        buttonLp.gravity = Gravity.CENTER_HORIZONTAL;
-        buttonLp.topMargin = dp(3);
-        panel.addView(startStopButton, buttonLp);
-        FrameLayout.LayoutParams panelParams = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-        root.addView(panel, panelParams);
-
-        applyTheme();
-        cameraFrame.bringToFront();
-        setContentView(root);
-        root.setOnApplyWindowInsetsListener((view, insets) -> {
-            android.graphics.Insets bars = insets.getInsets(android.view.WindowInsets.Type.systemBars());
-            view.setPadding(0, bars.top, 0, bars.bottom);
-            return insets;
-        });
-        root.requestApplyInsets();
+        uiState = new FwaveUiState(cornerExtension, wallpaperColors);
+        ComposeView composeView = new ComposeView(this);
+        FwaveComposeUi.install(composeView, this, uiState);
+        setContentView(composeView);
+        updateComposeState();
     }
 
-    private int themedColor(int attribute, int fallback) {
-        android.util.TypedValue value = new android.util.TypedValue();
-        return getTheme().resolveAttribute(attribute, value, true) ? value.data : fallback;
+    public View mapViewForCompose() { return mapView; }
+    public View cameraViewForCompose() { return glView; }
+    public String versionNameForCompose() { return BuildConfig.VERSION_NAME; }
+
+    private void updateComposeState() {
+        if (uiState == null) return;
+        String rssi = lastRssi == Integer.MIN_VALUE ? "— dBm"
+                : String.format(Locale.US, "%d dBm", lastRssi);
+        String stats = String.format(Locale.US, "Обходов: %d · Точек: %d",
+                passes.size() + (passActive ? 1 : 0), sampleCount);
+        uiState.setMeasurement(rssi, stats, passActive,
+                !samples.isEmpty() || !passes.isEmpty() || !wallCache.isEmpty());
+        uiState.setSettings(cornerExtension, wallpaperColors);
     }
 
-    private Button dialogButton(String title) {
-        Button button = new Button(this);
-        button.setAllCaps(false); button.setText(title); button.setTextColor(Color.WHITE);
-        button.setBackground(roundButton(themedColor(android.R.attr.colorAccent, 0xff01bea7)));
-        button.setMinHeight(dp(44));
-        return button;
+    public void onStartStopFromCompose() { if (passActive) finishPass(); else setAnchor(); }
+    public void clearMeasurementFromCompose() { clearMeasurement(); }
+    public void openProjectFromCompose() { openUrl("https://github.com/ffps/fwave"); }
+    public void openUrlFromCompose(String url) { openUrl(url); }
+
+    public void saveSettingsFromCompose(float extension, boolean dynamicColors) {
+        cornerExtension = Math.max(0.5f, Math.min(2.5f, extension));
+        wallpaperColors = dynamicColors;
+        preferences.edit().putFloat("corner_extension", cornerExtension)
+                .putBoolean("wallpaper_colors", wallpaperColors).apply();
+        updateComposeState();
+        logEvent("Настройки изменены: достраивание " + cornerExtension
+                + " м, wallpaper colors " + wallpaperColors);
     }
 
-    private GradientDrawable roundButton(int color) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color); d.setCornerRadius(dp(32)); return d;
+    public void clearLogFromCompose() {
+        diagnosticLog.setLength(0);
+        logEvent("Журнал очищен");
     }
 
-    private GradientDrawable roundPanel(int color) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color); d.setCornerRadius(dp(28)); return d;
+    public int historyCountForCompose() { return history.size(); }
+    public String historyLabelForCompose(int index) {
+        if (index < 0 || index >= history.size()) return "";
+        JSONObject item = history.get(index);
+        return item.optString("date") + " · " + item.optInt("points")
+                + " точек · " + item.optInt("passes") + " обходов";
     }
-
-    private void showMainMenu(View anchor) {
-        PopupMenu popup = new PopupMenu(this, anchor);
-        if (!samples.isEmpty() || !passes.isEmpty() || !wallCache.isEmpty())
-            popup.getMenu().add("Очистить").setIcon(android.R.drawable.ic_menu_delete);
-        popup.getMenu().add("История").setIcon(android.R.drawable.ic_menu_recent_history);
-        popup.getMenu().add("Настройки").setIcon(android.R.drawable.ic_menu_preferences);
-        popup.getMenu().add("О приложении").setIcon(android.R.drawable.ic_menu_info_details);
-        try {
-            java.lang.reflect.Field field = popup.getClass().getDeclaredField("mPopup");
-            field.setAccessible(true);
-            Object helper = field.get(popup);
-            helper.getClass().getDeclaredMethod("setForceShowIcon", boolean.class).invoke(helper, true);
-        } catch (Exception ignored) { }
-        popup.setOnMenuItemClickListener(item -> {
-            String name = item.getTitle().toString();
-            if (name.equals("Очистить")) confirmClear();
-            else if (name.equals("История")) showHistory();
-            else if (name.equals("Настройки")) showSettings();
-            else showAbout();
-            return true;
-        });
-        popup.show();
+    public String historyDateForCompose(int index) {
+        return index >= 0 && index < history.size()
+                ? history.get(index).optString("date") : "Измерение";
     }
-
-    private void applyTheme() {
-        int accent = wallpaperColors && android.os.Build.VERSION.SDK_INT >= 31
-                ? getColor(android.R.color.system_accent1_500) : 0xff01bea7;
-        if (startStopButton != null) startStopButton.setBackground(roundButton(passActive ? 0xffd94343 : accent));
-        getWindow().setStatusBarColor(0xff101b20);
-        getWindow().setNavigationBarColor(0xff101b20);
-        getWindow().getDecorView().setSystemUiVisibility(0);
+    public View historyMapForCompose(int index) {
+        if (index < 0 || index >= history.size()) return new View(this);
+        return new HistoryMapView(this, history.get(index));
     }
-
-    private void confirmClear() {
-        new AlertDialog.Builder(this).setTitle("Очистить измерение?")
-                .setMessage("Текущая карта и все несохранённые данные будут удалены. История останется.")
-                .setNegativeButton("Отмена", null).setPositiveButton("Очистить", (d,w) -> clearMeasurement()).show();
+    public void exportHistoryFromCompose(int index) {
+        if (index >= 0 && index < history.size()) exportHistory(history.get(index));
+    }
+    public void deleteHistoryFromCompose(int index) {
+        if (index >= 0 && index < history.size()) {
+            history.remove(index);
+            persistHistory();
+            logEvent("Запись истории удалена");
+        }
     }
 
     private void clearMeasurement() {
         if (passActive) finishPass();
         samples.clear(); passes.clear(); wallCache.clear();
+        lastRssi = Integer.MIN_VALUE;
         wallSegments.set(new ArrayList<>()); mergedWalls.set(new ArrayList<>());
         firstAnchor = null; passAnchor = null; passActive = false; sampleCount = 0;
         wallAngleSet = false; mapWallAngle = 0; mapReady = false;
         poseInitialized = false; jumpPending = false; poseOffsetX = poseOffsetZ = 0;
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        startStopButton.setText("СТАРТ"); applyTheme();
+        updateComposeState();
         logEvent("Готово к новому измерению");
         renderMapStats(); mapView.invalidate(); logEvent("Текущее измерение очищено");
-    }
-
-    private void showSettings() {
-        LinearLayout box = new LinearLayout(this); box.setPadding(dp(22), dp(12), dp(22), dp(4));
-        box.setOrientation(LinearLayout.VERTICAL);
-        TextView label = text("Длина достраивания угла: " + String.format(Locale.US, "%.1f м", cornerExtension), 15, themedColor(android.R.attr.textColorPrimary, Color.WHITE));
-        box.addView(label);
-        SeekBar seek = new SeekBar(this); seek.setMax(20); seek.setProgress(Math.max(0, Math.min(20, Math.round((cornerExtension - 0.5f) * 10))));
-        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar b, int p, boolean u) {
-                cornerExtension = 0.5f + p * 0.1f; label.setText("Длина достраивания угла: " + String.format(Locale.US, "%.1f м", cornerExtension));
-            }
-            public void onStartTrackingTouch(SeekBar b) { }
-            public void onStopTrackingTouch(SeekBar b) { }
-        });
-        box.addView(seek);
-        android.widget.Switch theme = new android.widget.Switch(this);
-        theme.setText("Цвет акцента из обоев"); theme.setTextColor(themedColor(android.R.attr.textColorPrimary, Color.WHITE)); theme.setChecked(wallpaperColors);
-        theme.setPadding(0, dp(12), 0, dp(8));
-        box.addView(theme);
-        new AlertDialog.Builder(this).setTitle("Настройки").setView(box)
-                .setNegativeButton("Отмена", (d,w) -> { cornerExtension = preferences.getFloat("corner_extension", 1.4f); wallpaperColors = preferences.getBoolean("wallpaper_colors", true); })
-                .setPositiveButton("Сохранить", (d,w) -> {
-                    wallpaperColors = theme.isChecked();
-                    preferences.edit().putFloat("corner_extension", cornerExtension).putBoolean("wallpaper_colors", wallpaperColors).apply();
-                    applyTheme(); logEvent("Настройки изменены: достраивание " + cornerExtension + " м, wallpaper colors " + wallpaperColors);
-                }).show();
-    }
-
-    private void showAbout() {
-        LinearLayout box = new LinearLayout(this); box.setPadding(dp(20), dp(12), dp(20), dp(8)); box.setOrientation(LinearLayout.VERTICAL);
-        ImageView icon = new ImageView(this); icon.setImageResource(R.mipmap.ic_launcher);
-        LinearLayout iconRow = new LinearLayout(this); iconRow.setGravity(Gravity.CENTER); iconRow.addView(icon, new LinearLayout.LayoutParams(dp(76), dp(76))); box.addView(iconRow);
-        TextView version = text("fWave " + BuildConfig.VERSION_NAME, 18, themedColor(android.R.attr.textColorPrimary, Color.WHITE)); version.setGravity(Gravity.CENTER); box.addView(version);
-        TextView link = text("github.com/ffps/fwave", 14, 0xff70cbbb); link.setGravity(Gravity.CENTER);
-        link.setOnClickListener(v -> openUrl("https://github.com/ffps/fwave")); box.addView(link);
-        Button update = dialogButton("Проверить обновление");
-        update.setOnClickListener(v -> checkForUpdate(update)); box.addView(update);
-        Button log = dialogButton("Журнал диагностики"); log.setOnClickListener(v -> showLog()); box.addView(log);
-        new AlertDialog.Builder(this).setTitle("О приложении").setView(box).setPositiveButton("Закрыть", null).show();
-    }
-
-    private void showLog() {
-        TextView content = text(diagnosticLog.length() == 0 ? "Журнал пока пуст." : diagnosticLog.toString(), 12, themedColor(android.R.attr.textColorPrimary, Color.WHITE));
-        content.setTextIsSelectable(true); content.setPadding(dp(16), dp(12), dp(16), dp(12));
-        content.setTypeface(Typeface.MONOSPACE);
-        ScrollView scroll = new ScrollView(this); scroll.setFillViewport(true);
-        scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
-        scroll.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(360)));
-        new AlertDialog.Builder(this).setTitle("Журнал").setView(scroll).setNeutralButton("Очистить", (d,w) -> { diagnosticLog.setLength(0); logEvent("Журнал очищен"); })
-                .setPositiveButton("Закрыть", null).show();
     }
 
     private void logEvent(String message) {
@@ -400,6 +247,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         diagnosticLog.append(line);
         if (diagnosticLog.length() > 50000) diagnosticLog.delete(0, diagnosticLog.length() - 50000);
         android.util.Log.i("fWave", message);
+        if (uiState != null) runOnUiThread(() -> uiState.updateLogText(diagnosticLog.toString()));
     }
 
     private void openUrl(String url) {
@@ -407,24 +255,31 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         catch (Exception e) { Toast.makeText(this, "Не удалось открыть ссылку", Toast.LENGTH_SHORT).show(); }
     }
 
-    private void checkForUpdate(Button button) {
-        button.setEnabled(false); button.setText("Проверка...");
+    public void checkForUpdateFromCompose() {
+        if (uiState != null) uiState.updateUpdateChecking(true);
         new Thread(() -> {
-            String target = null; String latest = null; String error = null;
+            String target = null, latest = null, error = null;
             try {
                 HttpURLConnection c = (HttpURLConnection)new URL("https://api.github.com/repos/ffps/fwave/releases/latest").openConnection();
-                c.setConnectTimeout(7000); c.setReadTimeout(7000); c.setRequestProperty("Accept", "application/vnd.github+json");
-                java.io.InputStream in = c.getInputStream(); java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-                byte[] buf = new byte[4096]; int n; while ((n=in.read(buf))>0) out.write(buf,0,n); in.close(); c.disconnect();
-                JSONObject json = new JSONObject(out.toString("UTF-8")); latest = json.optString("tag_name", "");
+                c.setConnectTimeout(7000); c.setReadTimeout(7000);
+                c.setRequestProperty("Accept", "application/vnd.github+json");
+                java.io.InputStream in = c.getInputStream();
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[4096]; int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                in.close(); c.disconnect();
+                JSONObject json = new JSONObject(out.toString("UTF-8"));
+                latest = json.optString("tag_name", "");
                 target = json.optString("html_url", "https://github.com/ffps/fwave/releases");
             } catch (Exception e) { error = e.getClass().getSimpleName(); }
-            final String t=target, v=latest, err=error;
+            final String targetUrl = target, version = latest, failure = error;
             runOnUiThread(() -> {
-                button.setEnabled(true); button.setText("Проверить обновление");
-                if (err != null) Toast.makeText(this, "Ошибка проверки: " + err, Toast.LENGTH_LONG).show();
-                else if (v.equals("v" + BuildConfig.VERSION_NAME)) new AlertDialog.Builder(this).setMessage("Установлена последняя версия " + v).setPositiveButton("OK", null).show();
-                else new AlertDialog.Builder(this).setMessage("Доступна версия " + v).setNegativeButton("Позже", null).setPositiveButton("Открыть релиз", (d,w) -> openUrl(t)).show();
+                if (uiState == null) return;
+                uiState.updateUpdateChecking(false);
+                if (failure != null) uiState.setUpdateResult("Ошибка проверки обновлений: " + failure, "");
+                else if (version.equals("v" + BuildConfig.VERSION_NAME))
+                    uiState.setUpdateResult("Установлена последняя версия " + version, "");
+                else uiState.setUpdateResult("Доступна версия " + version, targetUrl);
             });
         }).start();
     }
@@ -460,28 +315,6 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         JSONObject item = snapshotMeasurement(); if (item == null || samples.isEmpty()) return;
         history.add(0, item); while (history.size() > 50) history.remove(history.size()-1);
         persistHistory(); logEvent("Измерение сохранено в историю: " + item.optString("date"));
-    }
-
-    private void showHistory() {
-        if (history.isEmpty()) { new AlertDialog.Builder(this).setTitle("История").setMessage("Сохранённых измерений пока нет.").setPositiveButton("OK", null).show(); return; }
-        String[] labels = new String[history.size()];
-        for (int i=0;i<history.size();i++) { JSONObject h=history.get(i); labels[i]=h.optString("date") + " · " + h.optInt("points") + " точек · " + h.optInt("passes") + " обходов"; }
-        new AlertDialog.Builder(this).setTitle("История измерений").setItems(labels, (d,which) -> showHistoryItem(which)).setNegativeButton("Закрыть", null).show();
-    }
-
-    private void showHistoryItem(int index) {
-        JSONObject item = history.get(index);
-        String[] actions = {"Посмотреть карту", "Выгрузить JSON", "Удалить"};
-        new AlertDialog.Builder(this).setTitle(item.optString("date")).setItems(actions, (d,which) -> {
-            if (which==0) showHistoryMap(item);
-            else if (which==1) exportHistory(item);
-            else new AlertDialog.Builder(this).setMessage("Удалить измерение из истории?").setNegativeButton("Отмена",null).setPositiveButton("Удалить",(x,w)->{history.remove(index);persistHistory();showHistory();}).show();
-        }).show();
-    }
-
-    private void showHistoryMap(JSONObject item) {
-        HistoryMapView view = new HistoryMapView(this, item);
-        new AlertDialog.Builder(this).setTitle(item.optString("date")).setView(view).setPositiveButton("Закрыть",null).show();
     }
 
     private void exportHistory(JSONObject item) {
@@ -527,15 +360,6 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             canvas.drawRoundRect(inset, inset, getWidth() - inset, getHeight() - inset,
                     dp(12), dp(12), border);
         }
-    }
-
-    private TextView text(String value, int size, int color) {
-        TextView t = new TextView(this);
-        t.setText(value);
-        t.setTextSize(size);
-        t.setTextColor(color);
-        t.setPadding(0, 5, 0, 5);
-        return t;
     }
 
     private void startAr() {
@@ -652,8 +476,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         }
         passActive = true;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        startStopButton.setText("СТОП");
-        applyTheme();
+        updateComposeState();
         logEvent("Обход начат");
         logEvent(passes.isEmpty() ? "Первый обход начат" : "Повторный обход начат: совмещение по стартовой точке");
         renderMapStats();
@@ -681,8 +504,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         passes.add(new Pass(sampleCount));
         saveHistoryEntry();
-        startStopButton.setText("СТАРТ");
-        applyTheme();
+        updateComposeState();
         logEvent("Обход завершён, точек: " + sampleCount);
         logEvent("Обход сохранён. Можно начать следующий.");
         renderMapStats();
@@ -704,8 +526,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         mapView.postInvalidate();
         sampleCount++;
         runOnUiThread(() -> {
-            signalText.setText(String.format(Locale.US, "%d dB", rssi));
-            mapText.setText(String.format(Locale.US, "Обходов: %d   Точек: %d", passes.size() + (passActive ? 1 : 0), sampleCount));
+            updateComposeState();
         });
     }
 
@@ -721,7 +542,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     }
 
     private void renderMapStats() {
-        mapText.setText(String.format(Locale.US, "Обходов: %d   Точек: %d", passes.size() + (passActive ? 1 : 0), sampleCount));
+        updateComposeState();
     }
 
     @Override public void onSurfaceCreated(GL10 gl, EGLConfig config) {
