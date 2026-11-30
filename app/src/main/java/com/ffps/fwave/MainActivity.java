@@ -2,6 +2,22 @@ package com.ffps.fwave;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.widget.ImageView;
+import android.widget.PopupMenu;
+import android.widget.SeekBar;
+import android.widget.ScrollView;
+import android.widget.Toast;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -64,7 +80,15 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private static final int CAMERA_REQUEST = 10;
     private GLSurfaceView glView;
     private TextView signalText, statusText, mapText;
-    private Button anchorButton, finishButton;
+    private Button startStopButton;
+    private LinearLayout rootLayout;
+    private SharedPreferences preferences;
+    private float cornerExtension = 1.4f;
+    private boolean wallpaperColors = true;
+    private final List<JSONObject> history = new ArrayList<>();
+    private static final int EXPORT_REQUEST = 71;
+    private JSONObject exportPending;
+    private final StringBuilder diagnosticLog = new StringBuilder();
     private MapView mapView;
     private FrameLayout cameraFrame;
     private float cameraDragX, cameraDragY;
@@ -118,8 +142,12 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN);
+        preferences = getSharedPreferences("fwave", MODE_PRIVATE);
+        cornerExtension = preferences.getFloat("corner_extension", 1.4f);
+        wallpaperColors = preferences.getBoolean("wallpaper_colors", true);
+        loadHistory();
         buildUi();
+        logEvent("fWave запущен " + BuildConfig.VERSION_NAME);
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_REQUEST);
         } else {
@@ -130,8 +158,9 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
 
     private void buildUi() {
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.rgb(12, 23, 29));
-
+        rootLayout = new LinearLayout(this);
+        rootLayout.setOrientation(LinearLayout.VERTICAL);
+        rootLayout.setBackgroundColor(Color.rgb(12, 23, 29));
         mapView = new MapView(this);
         root.addView(mapView, new FrameLayout.LayoutParams(-1, -1));
 
@@ -141,7 +170,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         glView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
         cameraFrame = new FrameLayout(this);
         FrameLayout.LayoutParams cameraParams = new FrameLayout.LayoutParams(dp(124), dp(176), Gravity.TOP | Gravity.END);
-        cameraParams.setMargins(0, dp(12), dp(12), 0);
+        cameraParams.setMargins(0, dp(68), dp(12), 0);
         glView.setZOrderMediaOverlay(true);
         GradientDrawable previewShape = new GradientDrawable();
         previewShape.setColor(Color.TRANSPARENT);
@@ -156,56 +185,281 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) cameraFrame.getLayoutParams();
             lp.gravity = Gravity.TOP | Gravity.LEFT;
             lp.leftMargin = Math.max(0, root.getWidth() - cameraFrame.getWidth() - dp(12));
-            lp.topMargin = dp(12);
+            lp.topMargin = dp(68);
             cameraFrame.setLayoutParams(lp);
         });
         glView.setOnTouchListener((view, event) -> {
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    cameraDragX = event.getRawX();
-                    cameraDragY = event.getRawY();
-                    return true;
+                    cameraDragX = event.getRawX(); cameraDragY = event.getRawY(); return true;
                 case MotionEvent.ACTION_MOVE:
-                    float dx = event.getRawX() - cameraDragX;
-                    float dy = event.getRawY() - cameraDragY;
+                    float dx = event.getRawX() - cameraDragX, dy = event.getRawY() - cameraDragY;
                     FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) cameraFrame.getLayoutParams();
                     lp.gravity = Gravity.TOP | Gravity.LEFT;
                     lp.leftMargin = Math.max(0, Math.min(root.getWidth() - cameraFrame.getWidth(), lp.leftMargin + Math.round(dx)));
-                    lp.topMargin = Math.max(0, Math.min(root.getHeight() - cameraFrame.getHeight(), lp.topMargin + Math.round(dy)));
-                    cameraFrame.setLayoutParams(lp);
-                    cameraDragX = event.getRawX();
-                    cameraDragY = event.getRawY();
-                    return true;
-                default:
-                    return true;
+                    lp.topMargin = Math.max(dp(56), Math.min(root.getHeight() - cameraFrame.getHeight(), lp.topMargin + Math.round(dy)));
+                    cameraFrame.setLayoutParams(lp); cameraDragX = event.getRawX(); cameraDragY = event.getRawY(); return true;
+                default: return true;
             }
         });
 
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(dp(16), 0, dp(8), 0);
+        top.setBackgroundColor(0xee14252c);
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(R.mipmap.ic_launcher);
+        top.addView(icon, new LinearLayout.LayoutParams(dp(34), dp(34)));
+        TextView title = text("fWave", 20, Color.WHITE);
+        title.setTypeface(null, Typeface.BOLD);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, -2, 1);
+        titleLp.leftMargin = dp(12); top.addView(title, titleLp);
+        TextView menu = text("⋮", 30, Color.WHITE);
+        menu.setGravity(Gravity.CENTER);
+        top.addView(menu, new LinearLayout.LayoutParams(dp(44), dp(52)));
+        menu.setOnClickListener(v -> showMainMenu(menu));
+        rootLayout.addView(top, new LinearLayout.LayoutParams(-1, dp(56)));
+
         LinearLayout panel = new LinearLayout(this);
-        panel.setPadding(dp(12), dp(8), dp(12), dp(10));
+        panel.setPadding(dp(14), dp(8), dp(14), dp(12));
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setBackgroundColor(0xee0c171d);
-        signalText = text("Wi-Fi: ожидание", 22, Color.WHITE);
-        statusText = text("Запустите ARCore и дождитесь трекинга", 14, 0xffb8c8ce);
-        mapText = text("Обходов: 0   Точек: 0", 14, 0xffb8c8ce);
-        panel.addView(signalText);
-        panel.addView(statusText);
-        panel.addView(mapText);
-        LinearLayout buttons = new LinearLayout(this);
-        buttons.setGravity(Gravity.CENTER);
-        anchorButton = new Button(this);
-        anchorButton.setText("Я возле точки доступа");
-        anchorButton.setOnClickListener(v -> setAnchor());
-        finishButton = new Button(this);
-        finishButton.setText("Завершить обход");
-        finishButton.setEnabled(false);
-        finishButton.setOnClickListener(v -> finishPass());
-        buttons.addView(anchorButton, new LinearLayout.LayoutParams(0, -2, 1));
-        buttons.addView(finishButton, new LinearLayout.LayoutParams(0, -2, 1));
-        panel.addView(buttons);
+        signalText = text("Wi-Fi: ожидание", 21, Color.WHITE);
+        statusText = text("Запустите ARCore и дождитесь трекинга", 13, 0xffb8c8ce);
+        mapText = text("Обходов: 0   Точек: 0", 13, 0xffb8c8ce);
+        panel.addView(signalText); panel.addView(statusText); panel.addView(mapText);
+        startStopButton = new Button(this);
+        startStopButton.setAllCaps(false);
+        startStopButton.setText("СТАРТ");
+        startStopButton.setTextSize(16);
+        startStopButton.setTypeface(null, Typeface.BOLD);
+        startStopButton.setTextColor(Color.WHITE);
+        startStopButton.setPadding(dp(28), dp(8), dp(28), dp(8));
+        startStopButton.setBackground(roundButton(0xff01a98f));
+        startStopButton.setOnClickListener(v -> { if (passActive) finishPass(); else setAnchor(); });
+        LinearLayout.LayoutParams buttonLp = new LinearLayout.LayoutParams(-1, dp(52));
+        buttonLp.topMargin = dp(5);
+        panel.addView(startStopButton, buttonLp);
         FrameLayout.LayoutParams panelParams = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
         root.addView(panel, panelParams);
+        applyTheme();
         setContentView(root);
+    }
+
+    private GradientDrawable roundButton(int color) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color); d.setCornerRadius(dp(32)); return d;
+    }
+
+    private void showMainMenu(View anchor) {
+        PopupMenu popup = new PopupMenu(this, anchor);
+        popup.getMenu().add("Очистить");
+        popup.getMenu().add("История");
+        popup.getMenu().add("Настройки");
+        popup.getMenu().add("О приложении");
+        popup.setOnMenuItemClickListener(item -> {
+            String name = item.getTitle().toString();
+            if (name.equals("Очистить")) confirmClear();
+            else if (name.equals("История")) showHistory();
+            else if (name.equals("Настройки")) showSettings();
+            else showAbout();
+            return true;
+        });
+        popup.show();
+    }
+
+    private void applyTheme() {
+        int accent = wallpaperColors && android.os.Build.VERSION.SDK_INT >= 31
+                ? getColor(android.R.color.system_accent1_500) : 0xff01bea7;
+        if (startStopButton != null) startStopButton.setBackground(roundButton(passActive ? 0xffd94343 : accent));
+        getWindow().setStatusBarColor(0xff101b20);
+        getWindow().setNavigationBarColor(0xff101b20);
+    }
+
+    private void confirmClear() {
+        new AlertDialog.Builder(this).setTitle("Очистить измерение?")
+                .setMessage("Текущая карта и все несохранённые данные будут удалены. История останется.")
+                .setNegativeButton("Отмена", null).setPositiveButton("Очистить", (d,w) -> clearMeasurement()).show();
+    }
+
+    private void clearMeasurement() {
+        if (passActive) finishPass();
+        samples.clear(); passes.clear(); wallCache.clear();
+        wallSegments.set(new ArrayList<>()); mergedWalls.set(new ArrayList<>());
+        firstAnchor = null; passAnchor = null; passActive = false; sampleCount = 0;
+        wallAngleSet = false; mapWallAngle = 0; mapReady = false;
+        poseInitialized = false; jumpPending = false; poseOffsetX = poseOffsetZ = 0;
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        startStopButton.setText("СТАРТ"); applyTheme();
+        statusText.setText("Готово к новому измерению");
+        renderMapStats(); mapView.invalidate(); logEvent("Текущее измерение очищено");
+    }
+
+    private void showSettings() {
+        LinearLayout box = new LinearLayout(this); box.setPadding(dp(22), dp(12), dp(22), dp(4));
+        box.setOrientation(LinearLayout.VERTICAL);
+        TextView label = text("Длина достраивания угла: " + String.format(Locale.US, "%.1f м", cornerExtension), 15, Color.WHITE);
+        box.addView(label);
+        SeekBar seek = new SeekBar(this); seek.setMax(20); seek.setProgress(Math.max(0, Math.min(20, Math.round((cornerExtension - 0.5f) * 10))));
+        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar b, int p, boolean u) {
+                cornerExtension = 0.5f + p * 0.1f; label.setText("Длина достраивания угла: " + String.format(Locale.US, "%.1f м", cornerExtension));
+            }
+            public void onStartTrackingTouch(SeekBar b) { }
+            public void onStopTrackingTouch(SeekBar b) { }
+        });
+        box.addView(seek);
+        android.widget.Switch theme = new android.widget.Switch(this);
+        theme.setText("Цвета из обоев"); theme.setTextColor(Color.WHITE); theme.setChecked(wallpaperColors);
+        box.addView(theme);
+        new AlertDialog.Builder(this).setTitle("Настройки").setView(box)
+                .setNegativeButton("Отмена", (d,w) -> { cornerExtension = preferences.getFloat("corner_extension", 1.4f); wallpaperColors = preferences.getBoolean("wallpaper_colors", true); })
+                .setPositiveButton("Сохранить", (d,w) -> {
+                    wallpaperColors = theme.isChecked();
+                    preferences.edit().putFloat("corner_extension", cornerExtension).putBoolean("wallpaper_colors", wallpaperColors).apply();
+                    applyTheme(); logEvent("Настройки изменены: достраивание " + cornerExtension + " м, wallpaper colors " + wallpaperColors);
+                }).show();
+    }
+
+    private void showAbout() {
+        LinearLayout box = new LinearLayout(this); box.setPadding(dp(20), dp(12), dp(20), dp(8)); box.setOrientation(LinearLayout.VERTICAL);
+        ImageView icon = new ImageView(this); icon.setImageResource(R.mipmap.ic_launcher);
+        LinearLayout iconRow = new LinearLayout(this); iconRow.setGravity(Gravity.CENTER); iconRow.addView(icon, new LinearLayout.LayoutParams(dp(76), dp(76))); box.addView(iconRow);
+        TextView version = text("fWave " + BuildConfig.VERSION_NAME, 18, Color.WHITE); version.setGravity(Gravity.CENTER); box.addView(version);
+        TextView link = text("github.com/ffps/fwave", 14, 0xff70cbbb); link.setGravity(Gravity.CENTER);
+        link.setOnClickListener(v -> openUrl("https://github.com/ffps/fwave")); box.addView(link);
+        Button update = new Button(this); update.setAllCaps(false); update.setText("Проверить обновление");
+        update.setOnClickListener(v -> checkForUpdate(update)); box.addView(update);
+        Button log = new Button(this); log.setAllCaps(false); log.setText("Журнал диагностики"); log.setOnClickListener(v -> showLog()); box.addView(log);
+        new AlertDialog.Builder(this).setTitle("О приложении").setView(box).setPositiveButton("Закрыть", null).show();
+    }
+
+    private void showLog() {
+        TextView content = text(diagnosticLog.toString(), 12, Color.WHITE); content.setTextIsSelectable(true);
+        ScrollView scroll = new ScrollView(this); scroll.addView(content);
+        new AlertDialog.Builder(this).setTitle("Журнал").setView(scroll).setNeutralButton("Очистить", (d,w) -> { diagnosticLog.setLength(0); logEvent("Журнал очищен"); })
+                .setPositiveButton("Закрыть", null).show();
+    }
+
+    private void logEvent(String message) {
+        String line = new java.text.SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(new java.util.Date()) + "  " + message + "\n";
+        diagnosticLog.append(line);
+        if (diagnosticLog.length() > 50000) diagnosticLog.delete(0, diagnosticLog.length() - 50000);
+        android.util.Log.i("fWave", message);
+    }
+
+    private void openUrl(String url) {
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+        catch (Exception e) { Toast.makeText(this, "Не удалось открыть ссылку", Toast.LENGTH_SHORT).show(); }
+    }
+
+    private void checkForUpdate(Button button) {
+        button.setEnabled(false); button.setText("Проверка...");
+        new Thread(() -> {
+            String target = null; String latest = null; String error = null;
+            try {
+                HttpURLConnection c = (HttpURLConnection)new URL("https://api.github.com/repos/ffps/fwave/releases/latest").openConnection();
+                c.setConnectTimeout(7000); c.setReadTimeout(7000); c.setRequestProperty("Accept", "application/vnd.github+json");
+                java.io.InputStream in = c.getInputStream(); java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[4096]; int n; while ((n=in.read(buf))>0) out.write(buf,0,n); in.close(); c.disconnect();
+                JSONObject json = new JSONObject(out.toString("UTF-8")); latest = json.optString("tag_name", "");
+                target = json.optString("html_url", "https://github.com/ffps/fwave/releases");
+            } catch (Exception e) { error = e.getClass().getSimpleName(); }
+            final String t=target, v=latest, err=error;
+            runOnUiThread(() -> {
+                button.setEnabled(true); button.setText("Проверить обновление");
+                if (err != null) Toast.makeText(this, "Ошибка проверки: " + err, Toast.LENGTH_LONG).show();
+                else if (v.equals("v" + BuildConfig.VERSION_NAME)) new AlertDialog.Builder(this).setMessage("Установлена последняя версия " + v).setPositiveButton("OK", null).show();
+                else new AlertDialog.Builder(this).setMessage("Доступна версия " + v).setNegativeButton("Позже", null).setPositiveButton("Открыть релиз", (d,w) -> openUrl(t)).show();
+            });
+        }).start();
+    }
+
+    private void loadHistory() {
+        try {
+            JSONArray a = new JSONArray(preferences.getString("history", "[]"));
+            for (int i=0;i<a.length();i++) history.add(a.getJSONObject(i));
+        } catch (Exception e) { logEvent("Не удалось прочитать историю: " + e.getMessage()); }
+    }
+
+    private void persistHistory() {
+        JSONArray a = new JSONArray(); for (JSONObject item : history) a.put(item);
+        preferences.edit().putString("history", a.toString()).apply();
+    }
+
+    private JSONObject snapshotMeasurement() {
+        try {
+            JSONObject item = new JSONObject(); item.put("id", System.currentTimeMillis());
+            item.put("date", new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(new java.util.Date()));
+            item.put("points", samples.size()); item.put("passes", passes.size());
+            JSONArray pts = new JSONArray();
+            for (Sample p : samples) { JSONObject o=new JSONObject(); o.put("x",p.x); o.put("y",p.y); o.put("rssi",p.rssi); o.put("time",p.time); o.put("pass",p.passIndex); pts.put(o); }
+            item.put("samples", pts);
+            JSONArray ws = new JSONArray();
+            for (MergedWall w : mergedWalls.get()) { JSONObject o=new JSONObject(); o.put("x1",w.x1); o.put("y1",w.y1); o.put("x2",w.x2); o.put("y2",w.y2); o.put("support",w.support); ws.put(o); }
+            item.put("walls", ws); item.put("wallAngle", mapWallAngle);
+            return item;
+        } catch (Exception e) { logEvent("Ошибка формирования snapshot: " + e); return null; }
+    }
+
+    private void saveHistoryEntry() {
+        JSONObject item = snapshotMeasurement(); if (item == null || samples.isEmpty()) return;
+        history.add(0, item); while (history.size() > 50) history.remove(history.size()-1);
+        persistHistory(); logEvent("Измерение сохранено в историю: " + item.optString("date"));
+    }
+
+    private void showHistory() {
+        if (history.isEmpty()) { new AlertDialog.Builder(this).setTitle("История").setMessage("Сохранённых измерений пока нет.").setPositiveButton("OK", null).show(); return; }
+        String[] labels = new String[history.size()];
+        for (int i=0;i<history.size();i++) { JSONObject h=history.get(i); labels[i]=h.optString("date") + " · " + h.optInt("points") + " точек · " + h.optInt("passes") + " обходов"; }
+        new AlertDialog.Builder(this).setTitle("История измерений").setItems(labels, (d,which) -> showHistoryItem(which)).setNegativeButton("Закрыть", null).show();
+    }
+
+    private void showHistoryItem(int index) {
+        JSONObject item = history.get(index);
+        String[] actions = {"Посмотреть карту", "Выгрузить JSON", "Удалить"};
+        new AlertDialog.Builder(this).setTitle(item.optString("date")).setItems(actions, (d,which) -> {
+            if (which==0) showHistoryMap(item);
+            else if (which==1) exportHistory(item);
+            else new AlertDialog.Builder(this).setMessage("Удалить измерение из истории?").setNegativeButton("Отмена",null).setPositiveButton("Удалить",(x,w)->{history.remove(index);persistHistory();showHistory();}).show();
+        }).show();
+    }
+
+    private void showHistoryMap(JSONObject item) {
+        HistoryMapView view = new HistoryMapView(this, item);
+        new AlertDialog.Builder(this).setTitle(item.optString("date")).setView(view).setPositiveButton("Закрыть",null).show();
+    }
+
+    private void exportHistory(JSONObject item) {
+        exportPending = item;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT); intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/json"); intent.putExtra(Intent.EXTRA_TITLE, "fWave-" + item.optLong("id") + ".json");
+        startActivityForResult(intent, EXPORT_REQUEST);
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode==EXPORT_REQUEST && resultCode==RESULT_OK && data!=null && exportPending!=null) {
+            try (OutputStream out=getContentResolver().openOutputStream(data.getData())) { out.write(exportPending.toString(2).getBytes("UTF-8")); Toast.makeText(this,"JSON сохранён",Toast.LENGTH_SHORT).show(); }
+            catch(Exception e) { Toast.makeText(this,"Ошибка экспорта: "+e.getMessage(),Toast.LENGTH_LONG).show(); }
+            exportPending=null;
+        }
+    }
+
+    private class HistoryMapView extends View {
+        final JSONObject item; final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        HistoryMapView(Context c, JSONObject data) { super(c); item=data; setBackgroundColor(0xff101f26); }
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas); JSONArray pts=item.optJSONArray("samples"), ws=item.optJSONArray("walls");
+            if (pts==null || pts.length()==0) { p.setColor(Color.WHITE); canvas.drawText("Нет точек",dp(20),dp(40),p); return; }
+            float minX=-5,maxX=5,minY=-5,maxY=5;
+            for(int i=0;i<pts.length();i++){JSONObject o=pts.optJSONObject(i);minX=Math.min(minX,(float)o.optDouble("x"));maxX=Math.max(maxX,(float)o.optDouble("x"));minY=Math.min(minY,(float)o.optDouble("y"));maxY=Math.max(maxY,(float)o.optDouble("y"));}
+            float scale=Math.min((getWidth()-dp(24))/Math.max(10,maxX-minX),(getHeight()-dp(24))/Math.max(10,maxY-minY));
+            canvas.save();canvas.translate(getWidth()/2f,getHeight()/2f);canvas.scale(scale,scale);canvas.translate(-(minX+maxX)/2f,-(minY+maxY)/2f);
+            if(ws!=null)for(int i=0;i<ws.length();i++){JSONObject o=ws.optJSONObject(i);p.setColor(o.optInt("support")==0?0xffb8e6c4:0xff78939d);p.setStrokeWidth(.15f);canvas.drawLine((float)o.optDouble("x1"),(float)o.optDouble("y1"),(float)o.optDouble("x2"),(float)o.optDouble("y2"),p);}
+            for(int i=0;i<pts.length();i++){JSONObject o=pts.optJSONObject(i);int r=o.optInt("rssi");p.setColor(r>=-55?0xff21c77a:r>=-67?0xffffc247:0xfff05b55);canvas.drawCircle((float)o.optDouble("x"),(float)o.optDouble("y"),dp(3)/scale,p);}
+            canvas.restore();
+        }
     }
 
     private class PreviewBorder extends View {
@@ -344,8 +598,9 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         }
         passActive = true;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        anchorButton.setText("Точка доступа установлена");
-        finishButton.setEnabled(true);
+        startStopButton.setText("СТОП");
+        applyTheme();
+        logEvent("Обход начат");
         statusText.setText(passes.isEmpty() ? "Первый обход: двигайтесь медленно." : "Новый обход: измерения будут совмещены по стартовой точке.");
         renderMapStats();
     }
@@ -371,8 +626,10 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         passActive = false;
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         passes.add(new Pass(sampleCount));
-        anchorButton.setText("Я возле точки доступа");
-        finishButton.setEnabled(false);
+        saveHistoryEntry();
+        startStopButton.setText("СТАРТ");
+        applyTheme();
+        logEvent("Обход завершён, точек: " + sampleCount);
         statusText.setText("Обход сохранён. Можно начать следующий.");
         renderMapStats();
     }
@@ -644,7 +901,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     // Infer only short, well-supported joins between perpendicular wall endpoints.
     // The room grid guarantees that the two candidate wall lines intersect at 90 degrees.
     private void appendCornerExtensions(List<WallSegment> walls, List<MergedWall> display) {
-        final double maxExtension = 0.65;
+        final double maxExtension = cornerExtension;
         final int originalCount = walls.size();
         final double ux = Math.cos(mapWallAngle);
         final double uy = Math.sin(mapWallAngle);
@@ -924,10 +1181,10 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             canvas.drawLine(-100f, 0f, 100f, 0f, paint);
             canvas.drawLine(0f, -100f, 0f, 100f, paint);
 
-            paint.setColor(0xff78939d);
             paint.setStrokeCap(Paint.Cap.SQUARE);
             List<MergedWall> solidWalls = mergedWalls.get();
             for (MergedWall wall : solidWalls) {
+                paint.setColor(wall.support == 0 ? 0xffb8e6c4 : 0xff78939d);
                 paint.setStrokeWidth((wall.support >= 2 ? 0.18f : 0.12f));
                 canvas.drawLine(wall.x1, wall.y1, wall.x2, wall.y2, paint);
             }
