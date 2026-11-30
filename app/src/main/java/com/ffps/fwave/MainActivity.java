@@ -665,8 +665,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
                 WallSegment b = walls.get(j);
                 if (b.axis != 1 || b.support < 2) continue;
 
-                double offsetB = ((-vx) * b.x1 + vy * b.y1
-                        + (-vx) * b.x2 + vy * b.y2) * 0.5;
+                double offsetB = (-ux * b.x1 - uy * b.y1
+                        - ux * b.x2 - uy * b.y2) * 0.5;
                 double b1 = b.x1 * vx + b.y1 * vy;
                 double b2 = b.x2 * vx + b.y2 * vy;
                 double bLo = Math.min(b1, b2), bHi = Math.max(b1, b2);
@@ -685,9 +685,9 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
                     addCornerPiece(display, walls, aHi, atA, ux, uy, -uy, ux, offsetA);
                 }
                 if (atB < bLo - 0.05) {
-                    addCornerPiece(display, walls, bLo, atB, vx, vy, -vx, -vy, offsetB);
+                    addCornerPiece(display, walls, bLo, atB, vx, vy, -ux, -uy, offsetB);
                 } else if (atB > bHi + 0.05) {
-                    addCornerPiece(display, walls, bHi, atB, vx, vy, -vx, -vy, offsetB);
+                    addCornerPiece(display, walls, bHi, atB, vx, vy, -ux, -uy, offsetB);
                 }
             }
         }
