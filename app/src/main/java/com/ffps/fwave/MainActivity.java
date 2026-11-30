@@ -70,7 +70,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private final List<Pass> passes = new ArrayList<>();
     private PoseData firstAnchor;
     private PoseData passAnchor;
-    private float baseYaw;
+    private float mapForwardX, mapForwardZ;
+    private float mapRightX, mapRightZ;
     private boolean passActive;
     private int sampleCount;
     private int lastRssi = Integer.MIN_VALUE;
@@ -183,7 +184,16 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         passStartTime = System.currentTimeMillis();
         if (firstAnchor == null) {
             firstAnchor = pose;
-            baseYaw = pose.yaw;
+            float horizontalLength = (float)Math.hypot(pose.forwardX, pose.forwardZ);
+            if (horizontalLength < 0.15f) {
+                statusText.setText("Направьте камеру примерно горизонтально и повторите установку точки.");
+                firstAnchor = null;
+                return;
+            }
+            mapForwardX = pose.forwardX / horizontalLength;
+            mapForwardZ = pose.forwardZ / horizontalLength;
+            mapRightX = -mapForwardZ;
+            mapRightZ = mapForwardX;
         }
         passActive = true;
         anchorButton.setText("Точка доступа установлена");
@@ -198,10 +208,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         if (endPose != null && endPose.tracking && passAnchor != null) {
             float dx = endPose.x - passAnchor.x;
             float dz = endPose.z - passAnchor.z;
-            float angle = baseYaw - passAnchor.yaw;
-            float c = (float)Math.cos(angle), sn = (float)Math.sin(angle);
-            float endX = dx * c - dz * sn;
-            float endY = dx * sn + dz * c;
+            float endX = dx * mapRightX + dz * mapRightZ;
+            float endY = dx * mapForwardX + dz * mapForwardZ;
             long endTime = System.currentTimeMillis();
             long duration = Math.max(1L, endTime - passStartTime);
             for (int i = passSampleStart; i < samples.size(); i++) {
@@ -230,10 +238,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         lastRssi = rssi;
         float dx = pose.x - passAnchor.x;
         float dz = pose.z - passAnchor.z;
-        float angle = baseYaw - passAnchor.yaw;
-        float c = (float)Math.cos(angle), s = (float)Math.sin(angle);
-        float x = dx * c - dz * s;
-        float y = dx * s + dz * c;
+        float x = dx * mapRightX + dz * mapRightZ;
+        float y = dx * mapForwardX + dz * mapForwardZ;
         samples.add(new Sample(x, y, rssi, now));
         mapView.postInvalidate();
         sampleCount++;
@@ -316,11 +322,11 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             boolean tracking = camera.getTrackingState() == TrackingState.TRACKING;
             if (tracking) {
                 float[] t = camera.getPose().getTranslation();
-                float[] q = camera.getPose().getRotationQuaternion();
-                float yaw = (float)Math.atan2(2f * (q[3]*q[1] + q[0]*q[2]), 1f - 2f*(q[1]*q[1] + q[2]*q[2]));
-                latestPose.set(new PoseData(t[0], t[2], yaw, true));
+                float[] forward = new float[3];
+                camera.getPose().rotateVector(new float[]{0f, 0f, -1f}, forward);
+                latestPose.set(new PoseData(t[0], t[2], forward[0], forward[2], true));
             } else {
-                latestPose.set(new PoseData(0, 0, 0, false));
+                latestPose.set(new PoseData(0, 0, 0, 0, false));
             }
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
             GLES20.glUseProgram(cameraProgram);
@@ -363,8 +369,10 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     }
 
     private static class PoseData {
-        final float x, z, yaw; final boolean tracking;
-        PoseData(float x, float z, float yaw, boolean tracking) { this.x=x; this.z=z; this.yaw=yaw; this.tracking=tracking; }
+        final float x, z, forwardX, forwardZ; final boolean tracking;
+        PoseData(float x, float z, float forwardX, float forwardZ, boolean tracking) {
+            this.x=x; this.z=z; this.forwardX=forwardX; this.forwardZ=forwardZ; this.tracking=tracking;
+        }
     }
     private static class Sample {
         float x, y; final int rssi; final long time;
