@@ -185,6 +185,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         if (index < 0 || index >= history.size()) return;
         try {
             JSONObject item = history.get(index);
+            roundExportCoordinates(item);
             String name = "fWave-" + item.optLong("id") + ".json";
             android.content.ContentValues values = new android.content.ContentValues();
             values.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
@@ -342,16 +343,44 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         preferences.edit().putString("history", a.toString()).apply();
     }
 
+    private static double roundExportCoordinate(float value) {
+        return Math.round((double)value * 10000.0) / 10000.0;
+    }
+
+    // Round both newly created and older history records at every export path.
+    private void roundExportCoordinates(JSONObject item) {
+        JSONArray points = item.optJSONArray("samples");
+        if (points != null) for (int i = 0; i < points.length(); i++) {
+            JSONObject point = points.optJSONObject(i);
+            if (point == null) continue;
+            try {
+                point.put("x", Math.round(point.optDouble("x") * 10000.0) / 10000.0);
+                point.put("y", Math.round(point.optDouble("y") * 10000.0) / 10000.0);
+            } catch (Exception ignored) { }
+        }
+        JSONArray walls = item.optJSONArray("walls");
+        if (walls != null) for (int i = 0; i < walls.length(); i++) {
+            JSONObject wall = walls.optJSONObject(i);
+            if (wall == null) continue;
+            try {
+                wall.put("x1", Math.round(wall.optDouble("x1") * 10000.0) / 10000.0);
+                wall.put("y1", Math.round(wall.optDouble("y1") * 10000.0) / 10000.0);
+                wall.put("x2", Math.round(wall.optDouble("x2") * 10000.0) / 10000.0);
+                wall.put("y2", Math.round(wall.optDouble("y2") * 10000.0) / 10000.0);
+            } catch (Exception ignored) { }
+        }
+    }
+
     private JSONObject snapshotMeasurement() {
         try {
             JSONObject item = new JSONObject(); item.put("id", System.currentTimeMillis());
             item.put("date", new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(new java.util.Date()));
             item.put("points", samples.size()); item.put("passes", passes.size());
             JSONArray pts = new JSONArray();
-            for (Sample p : samples) { JSONObject o=new JSONObject(); o.put("x",p.x); o.put("y",p.y); o.put("rssi",p.rssi); o.put("time",p.time); o.put("pass",p.passIndex); pts.put(o); }
+            for (Sample p : samples) { JSONObject o=new JSONObject(); o.put("x",roundExportCoordinate(p.x)); o.put("y",roundExportCoordinate(p.y)); o.put("rssi",p.rssi); o.put("time",p.time); o.put("pass",p.passIndex); pts.put(o); }
             item.put("samples", pts);
             JSONArray ws = new JSONArray();
-            for (MergedWall w : mergedWalls.get()) { JSONObject o=new JSONObject(); o.put("x1",w.x1); o.put("y1",w.y1); o.put("x2",w.x2); o.put("y2",w.y2); o.put("support",w.support); ws.put(o); }
+            for (MergedWall w : mergedWalls.get()) { JSONObject o=new JSONObject(); o.put("x1",roundExportCoordinate(w.x1)); o.put("y1",roundExportCoordinate(w.y1)); o.put("x2",roundExportCoordinate(w.x2)); o.put("y2",roundExportCoordinate(w.y2)); o.put("support",w.support); ws.put(o); }
             item.put("walls", ws); item.put("wallAngle", mapWallAngle);
             return item;
         } catch (Exception e) { logEvent("Ошибка формирования snapshot: " + e); return null; }
@@ -364,6 +393,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     }
 
     private void exportHistory(JSONObject item) {
+        roundExportCoordinates(item);
         exportPending = item;
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT); intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("application/json"); intent.putExtra(Intent.EXTRA_TITLE, "fWave-" + item.optLong("id") + ".json");
@@ -533,22 +563,6 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
 
     private void finishPass() {
         if (!passActive) return;
-        PoseData endPose = latestPose.get();
-        if (endPose != null && endPose.tracking && passAnchor != null) {
-            float dx = endPose.x - passAnchor.x;
-            float dz = endPose.z - passAnchor.z;
-            float endX = dx * mapRightX + dz * mapRightZ;
-            float endY = dx * mapForwardX + dz * mapForwardZ;
-            long endTime = System.currentTimeMillis();
-            long duration = Math.max(1L, endTime - passStartTime);
-            for (int i = passSampleStart; i < samples.size(); i++) {
-                Sample point = samples.get(i);
-                float progress = Math.max(0f, Math.min(1f, (point.time - passStartTime) / (float)duration));
-                point.x -= endX * progress;
-                point.y -= endY * progress;
-            }
-            mapView.postInvalidate();
-        }
         passActive = false;
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         passes.add(new Pass(sampleCount));
@@ -567,8 +581,8 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         PoseData pose = latestPose.get();
         if (rssi == Integer.MIN_VALUE || pose == null || !pose.tracking) return;
         lastRssi = rssi;
-        float dx = pose.x - passAnchor.x;
-        float dz = pose.z - passAnchor.z;
+        float dx = pose.x - firstAnchor.x;
+        float dz = pose.z - firstAnchor.z;
         float x = dx * mapRightX + dz * mapRightZ;
         float y = dx * mapForwardX + dz * mapForwardZ;
         samples.add(new Sample(x, y, rssi, now, passes.size()));
@@ -803,7 +817,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                     mapWallAngle = (float)Math.atan2(segment.y2 - segment.y1, segment.x2 - segment.x1);
                     wallAngleSet = true;
                 }
-                if (wallAngleSet) addOrRefineGridWall(segment);
+                if (wallAngleSet && !isOccludedWall(segment)) addOrRefineGridWall(segment);
             }
         }
 
@@ -821,6 +835,39 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         wallSegments.set(current);
         mergedWalls.set(display);
         mapView.postInvalidate();
+    }
+
+    // A wall blocks any wall plane behind it from the phone's current position.
+    // Test several points so a partially visible wall can still be accepted.
+    private boolean isOccludedWall(WallSegment candidate) {
+        PoseData pose = latestPose.get();
+        if (pose == null || !pose.tracking || firstAnchor == null) return false;
+
+        float dx = pose.x - firstAnchor.x;
+        float dz = pose.z - firstAnchor.z;
+        double cameraX = dx * mapRightX + dz * mapRightZ;
+        double cameraY = dx * mapForwardX + dz * mapForwardZ;
+        int blocked = 0;
+        for (double fraction : new double[]{0.25, 0.5, 0.75}) {
+            double targetX = candidate.x1 + (candidate.x2 - candidate.x1) * fraction;
+            double targetY = candidate.y1 + (candidate.y2 - candidate.y1) * fraction;
+            if (isPointOccluded(cameraX, cameraY, targetX, targetY)) blocked++;
+        }
+        return blocked >= 2;
+    }
+
+    private boolean isPointOccluded(double px, double py, double qx, double qy) {
+        double rx = qx - px, ry = qy - py;
+        for (WallSegment wall : wallCache.values()) {
+            double sx = wall.x2 - wall.x1, sy = wall.y2 - wall.y1;
+            double denominator = rx * sy - ry * sx;
+            if (Math.abs(denominator) < 1e-8) continue;
+            double ax = wall.x1 - px, ay = wall.y1 - py;
+            double t = (ax * sy - ay * sx) / denominator;
+            double u = (ax * ry - ay * rx) / denominator;
+            if (t > 0.02 && t < 0.98 && u >= -0.02 && u <= 1.02) return true;
+        }
+        return false;
     }
 
     // Infer only short, well-supported joins between perpendicular wall endpoints.
@@ -996,7 +1043,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             double oldOffset = (old.x1 * nx + old.y1 * ny
                     + old.x2 * nx + old.y2 * ny) * 0.5;
             double offsetError = Math.abs(offset - oldOffset);
-            if (offsetError > 0.75) continue;
+            if (offsetError >= 1.0) continue;
 
             double oldP1 = old.x1 * ux + old.y1 * uy;
             double oldP2 = old.x2 * ux + old.y2 * uy;
@@ -1014,9 +1061,23 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         }
 
         if (match == null) {
+            // A second line within one metre is physically implausible in this room model.
+            // Keep disconnected fragments on the nearest already established wall line.
+            double snappedOffset = offset;
+            double nearestParallelError = 1.0;
+            for (WallSegment old : wallCache.values()) {
+                if (old.axis != axis) continue;
+                double oldOffset = (old.x1 * nx + old.y1 * ny
+                        + old.x2 * nx + old.y2 * ny) * 0.5;
+                double error = Math.abs(offset - oldOffset);
+                if (error < nearestParallelError) {
+                    nearestParallelError = error;
+                    snappedOffset = oldOffset;
+                }
+            }
             WallSegment snapped = new WallSegment(
-                    (float)(ux * lo + nx * offset), (float)(uy * lo + ny * offset),
-                    (float)(ux * hi + nx * offset), (float)(uy * hi + ny * offset));
+                    (float)(ux * lo + nx * snappedOffset), (float)(uy * lo + ny * snappedOffset),
+                    (float)(ux * hi + nx * snappedOffset), (float)(uy * hi + ny * snappedOffset));
             snapped.axis = axis;
             wallCache.put("grid" + System.nanoTime(), snapped);
             return;
