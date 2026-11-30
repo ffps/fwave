@@ -1300,7 +1300,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             }
             canvas.restore();
             if (showHint) {
-                String[] lines = {"Нажмите СТАРТ.", "Телефон держите вертикально.", "Двигайтесь медленно."};
+                String[] lines = {"Встаньте у точки доступа.", "Нажмите СТАРТ.", "Телефон держите вертикально.", "Двигайтесь медленно."};
                 paint.setColor(0xbfe8f0f2);
                 paint.setTextSize(dp(15));
                 paint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
