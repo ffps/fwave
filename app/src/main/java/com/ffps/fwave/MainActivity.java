@@ -17,6 +17,7 @@ import android.opengl.GLES20;
 import android.opengl.GLES11Ext;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.RectF;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
@@ -30,6 +31,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import com.google.ar.core.ArCoreApk;
@@ -93,6 +95,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private volatile boolean mapReady;
     private final AtomicReference<List<WallSegment>> wallSegments = new AtomicReference<>(new ArrayList<>());
     private final Map<String, WallSegment> wallCache = new LinkedHashMap<>();
+    private final AtomicReference<List<MergedWall>> mergedWalls = new AtomicReference<>(new ArrayList<>());
     private boolean wallAngleSet;
     private float mapWallAngle;
     private long lastPlaneUpdateNs;
@@ -123,25 +126,26 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     }
 
     private void buildUi() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
+        FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.rgb(12, 23, 29));
+
+        mapView = new MapView(this);
+        root.addView(mapView, new FrameLayout.LayoutParams(-1, -1));
+
         glView = new GLSurfaceView(this);
         glView.setEGLContextClientVersion(2);
         glView.setRenderer(this);
         glView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
-        mapView = new MapView(this);
-        root.addView(mapView, new LinearLayout.LayoutParams(-1, 0, 1));
-        TextView cameraLabel = text("КАМЕРА ARCORE", 11, 0xffb8c8ce);
-        cameraLabel.setPadding(dp(10), dp(3), dp(10), dp(3));
-        cameraLabel.setBackgroundColor(0xff182b33);
-        root.addView(cameraLabel, new LinearLayout.LayoutParams(-1, dp(22)));
-        root.addView(glView, new LinearLayout.LayoutParams(-1, dp(150)));
+        FrameLayout.LayoutParams cameraParams = new FrameLayout.LayoutParams(dp(124), dp(176), Gravity.TOP | Gravity.END);
+        cameraParams.setMargins(0, dp(12), dp(12), 0);
+        glView.setZOrderOnTop(true);
+        glView.setElevation(dp(8));
+        root.addView(glView, cameraParams);
 
         LinearLayout panel = new LinearLayout(this);
-        panel.setPadding(16, 12, 16, 14);
+        panel.setPadding(dp(12), dp(8), dp(12), dp(10));
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackgroundColor(Color.rgb(12, 23, 29));
+        panel.setBackgroundColor(0xee0c171d);
         signalText = text("Wi-Fi: ожидание", 22, Color.WHITE);
         statusText = text("Запустите ARCore и дождитесь трекинга", 14, 0xffb8c8ce);
         mapText = text("Обходов: 0   Точек: 0", 14, 0xffb8c8ce);
@@ -160,7 +164,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         buttons.addView(anchorButton, new LinearLayout.LayoutParams(0, -2, 1));
         buttons.addView(finishButton, new LinearLayout.LayoutParams(0, -2, 1));
         panel.addView(buttons);
-        root.addView(panel);
+        FrameLayout.LayoutParams panelParams = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+        root.addView(panel, panelParams);
         setContentView(root);
     }
 
@@ -281,8 +286,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             }
             mapForwardX = pose.forwardX / horizontalLength;
             mapForwardZ = pose.forwardZ / horizontalLength;
-            mapRightX = -mapForwardZ;
-            mapRightZ = mapForwardX;
+            mapRightX = mapForwardZ;
+            mapRightZ = -mapForwardX;
             mapReady = true;
         }
         passActive = true;
@@ -572,7 +577,104 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             wallCache.remove(first);
         }
         wallSegments.set(new ArrayList<>(wallCache.values()));
+        mergedWalls.set(mergeWallSegments(wallSegments.get()));
         mapView.postInvalidate();
+    }
+
+    private static class MergedWall {
+        final float x1, y1, x2, y2;
+        final int support;
+        MergedWall(float x1, float y1, float x2, float y2, int support) {
+            this.x1=x1; this.y1=y1; this.x2=x2; this.y2=y2; this.support=support;
+        }
+    }
+
+    // Merge nearly collinear ARCore plane edges into longer straight wall runs.
+    private List<MergedWall> mergeWallSegments(List<WallSegment> input) {
+        class Line {
+            double angle, nx, ny, offset;
+            double min, max;
+            int count;
+        }
+        List<Line> groups = new ArrayList<>();
+        for (WallSegment s : input) {
+            double dx=s.x2-s.x1, dy=s.y2-s.y1;
+            double length=Math.hypot(dx,dy);
+            if (length < 0.12) continue;
+            double angle=Math.atan2(dy,dx);
+            while (angle < 0) angle += Math.PI;
+            while (angle >= Math.PI) angle -= Math.PI;
+            double ux=Math.cos(angle), uy=Math.sin(angle);
+            double nx=-uy, ny=ux;
+            double offset=(s.x1*nx+s.y1*ny + s.x2*nx+s.y2*ny)*0.5;
+            double p1=s.x1*ux+s.y1*uy, p2=s.x2*ux+s.y2*uy;
+            double lo=Math.min(p1,p2), hi=Math.max(p1,p2);
+            Line best=null;
+            for (Line g:groups) {
+                double da=Math.abs(angle-g.angle);
+                da=Math.min(da,Math.PI-da);
+                if (da > Math.toRadians(8)) continue;
+                double midAngle=(angle+g.angle)*0.5;
+                double gx=Math.cos(midAngle), gy=Math.sin(midAngle);
+                double gnx=-gy, gny=gx;
+                double off=(s.x1*gnx+s.y1*gny+s.x2*gnx+s.y2*gny)*0.5;
+                if (Math.abs(off-g.offset) <= 0.18) { best=g; break; }
+            }
+            if (best==null) {
+                best=new Line();
+                best.angle=angle; best.nx=nx; best.ny=ny; best.offset=offset;
+                best.min=lo; best.max=hi; best.count=1;
+                groups.add(best);
+            } else {
+                best.min=Math.min(best.min,lo);
+                best.max=Math.max(best.max,hi);
+                best.count++;
+                best.angle=(best.angle*(best.count-1)+angle)/best.count;
+                best.offset=(best.offset*(best.count-1)+offset)/best.count;
+            }
+        }
+
+        List<MergedWall> result=new ArrayList<>();
+        for (Line g:groups) {
+            double ux=Math.cos(g.angle), uy=Math.sin(g.angle);
+            double nx=-uy, ny=ux;
+            double cx=nx*g.offset, cy=ny*g.offset;
+            result.add(new MergedWall(
+                    (float)(cx+ux*g.min),(float)(cy+uy*g.min),
+                    (float)(cx+ux*g.max),(float)(cy+uy*g.max),g.count));
+        }
+        // Merge touching/overlapping runs on the same line, allowing small gaps from tracking.
+        boolean changed=true;
+        while(changed) {
+            changed=false;
+            outer: for(int i=0;i<result.size();i++) for(int j=i+1;j<result.size();j++) {
+                MergedWall a=result.get(i), b=result.get(j);
+                double adx=a.x2-a.x1, ady=a.y2-a.y1, al=Math.hypot(adx,ady);
+                double bdx=b.x2-b.x1, bdy=b.y2-b.y1, bl=Math.hypot(bdx,bdy);
+                if(al<0.01||bl<0.01) continue;
+                double cross=Math.abs((adx*bdy-ady*bdx)/(al*bl));
+                if(cross>Math.sin(Math.toRadians(8))) continue;
+                double nx=-ady/al, ny=adx/al;
+                double distance=Math.abs((b.x1-a.x1)*nx+(b.y1-a.y1)*ny);
+                if(distance>0.18) continue;
+                double ux=adx/al, uy=ady/al;
+                double a0=a.x1*ux+a.y1*uy, a1=a.x2*ux+a.y2*uy;
+                double b0=b.x1*ux+b.y1*uy, b1=b.x2*ux+b.y2*uy;
+                double alo=Math.min(a0,a1), ahi=Math.max(a0,a1);
+                double blo=Math.min(b0,b1), bhi=Math.max(b0,b1);
+                if(blo>ahi+0.35||alo>bhi+0.35) continue;
+                double lo=Math.min(alo,blo), hi=Math.max(ahi,bhi);
+                double offA=(a.x1*nx+a.y1*ny+a.x2*nx+a.y2*ny)*0.5;
+                double offB=(b.x1*nx+b.y1*ny+b.x2*nx+b.y2*ny)*0.5;
+                double off=(offA+offB)*0.5;
+                result.set(i,new MergedWall((float)(ux*lo+nx*off),(float)(uy*lo+ny*off),
+                        (float)(ux*hi+nx*off),(float)(uy*hi+ny*off),a.support+b.support));
+                result.remove(j);
+                changed=true;
+                break outer;
+            }
+        }
+        return result;
     }
 
     private String wallKey(WallSegment s) {
@@ -720,9 +822,11 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             canvas.drawLine(-100f, 0f, 100f, 0f, paint);
             canvas.drawLine(0f, -100f, 0f, 100f, paint);
 
-            paint.setColor(0xff68838d);
-            paint.setStrokeWidth(dp(2) / scale);
-            for (WallSegment wall : walls) {
+            paint.setColor(0xff78939d);
+            paint.setStrokeCap(Paint.Cap.SQUARE);
+            List<MergedWall> solidWalls = mergedWalls.get();
+            for (MergedWall wall : solidWalls) {
+                paint.setStrokeWidth((wall.support >= 2 ? 0.18f : 0.12f));
                 canvas.drawLine(wall.x1, wall.y1, wall.x2, wall.y2, paint);
             }
 
