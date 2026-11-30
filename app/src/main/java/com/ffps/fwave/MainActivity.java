@@ -219,15 +219,31 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         top.addView(menu, new LinearLayout.LayoutParams(dp(44), dp(52)));
         menu.setOnClickListener(v -> showMainMenu(menu));
         rootLayout.addView(top, new LinearLayout.LayoutParams(-1, dp(56)));
+        root.addView(rootLayout, new FrameLayout.LayoutParams(-1, -1));
+
+        mapText = text("Обходов: 0   Точек: 0", 12, Color.WHITE);
+        mapText.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+        mapText.setPadding(dp(12), dp(7), dp(12), dp(7));
+        mapText.setBackground(roundPanel(0xb8203038));
+        FrameLayout.LayoutParams statsLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.RIGHT);
+        statsLp.setMargins(0, dp(66), dp(12), 0);
+        root.addView(mapText, statsLp);
+
+        signalText = text("— dB", 16, Color.WHITE);
+        signalText.setGravity(Gravity.CENTER);
+        signalText.setTypeface(null, Typeface.BOLD);
+        signalText.setPadding(dp(15), dp(10), dp(15), dp(10));
+        signalText.setBackground(roundPanel(0x99000000));
+        FrameLayout.LayoutParams signalLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.LEFT);
+        signalLp.setMargins(dp(12), 0, 0, dp(164));
+        root.addView(signalText, signalLp);
 
         LinearLayout panel = new LinearLayout(this);
-        panel.setPadding(dp(14), dp(8), dp(14), dp(12));
+        panel.setPadding(dp(14), dp(5), dp(14), dp(12));
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setBackgroundColor(0xee0c171d);
-        signalText = text("Wi-Fi: ожидание", 21, Color.WHITE);
-        statusText = text("Запустите ARCore и дождитесь трекинга", 13, 0xffb8c8ce);
-        mapText = text("Обходов: 0   Точек: 0", 13, 0xffb8c8ce);
-        panel.addView(signalText); panel.addView(statusText); panel.addView(mapText);
+        statusText = text("", 12, 0xffb8c8ce);
+        statusText.setVisibility(View.GONE);
         startStopButton = new Button(this);
         startStopButton.setAllCaps(false);
         startStopButton.setText("СТАРТ");
@@ -237,11 +253,20 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         startStopButton.setPadding(dp(28), dp(8), dp(28), dp(8));
         startStopButton.setBackground(roundButton(0xff01a98f));
         startStopButton.setOnClickListener(v -> { if (passActive) finishPass(); else setAnchor(); });
-        LinearLayout.LayoutParams buttonLp = new LinearLayout.LayoutParams(-1, dp(52));
-        buttonLp.topMargin = dp(5);
+        LinearLayout.LayoutParams buttonLp = new LinearLayout.LayoutParams(dp(150), dp(48));
+        buttonLp.gravity = Gravity.CENTER_HORIZONTAL;
+        buttonLp.topMargin = dp(3);
         panel.addView(startStopButton, buttonLp);
         FrameLayout.LayoutParams panelParams = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
         root.addView(panel, panelParams);
+
+        cameraFrame.post(() -> {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) cameraFrame.getLayoutParams();
+            lp.gravity = Gravity.BOTTOM | Gravity.RIGHT;
+            lp.leftMargin = 0; lp.rightMargin = dp(12);
+            lp.topMargin = 0; lp.bottomMargin = dp(164);
+            cameraFrame.setLayoutParams(lp);
+        });
         applyTheme();
         setContentView(root);
     }
@@ -249,6 +274,11 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private GradientDrawable roundButton(int color) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(color); d.setCornerRadius(dp(32)); return d;
+    }
+
+    private GradientDrawable roundPanel(int color) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color); d.setCornerRadius(dp(28)); return d;
     }
 
     private void showMainMenu(View anchor) {
@@ -502,16 +532,16 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             textureAssigned = false;
             glView.setVisibility(View.VISIBLE);
             if (activityResumed) session.resume();
-            statusText.setText("ARCore запущен (" + cameraDescription + "). Наведите камеру на помещение.");
+            logEvent("ARCore запущен (" + cameraDescription + ")");
         } catch (Exception e) {
-            statusText.setText("ARCore: " + e.getClass().getSimpleName());
+            logEvent("Ошибка ARCore: " + e.getClass().getSimpleName() + ": " + e.getMessage());
         }
     }
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
         if (requestCode == CAMERA_REQUEST && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) startAr();
-        else statusText.setText("Для позиционирования нужен доступ к камере.");
+        else logEvent("Отказано в разрешении на камеру: ARCore не сможет позиционировать телефон.");
     }
 
 
@@ -650,7 +680,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         mapView.postInvalidate();
         sampleCount++;
         runOnUiThread(() -> {
-            signalText.setText(String.format(Locale.US, "Wi-Fi  %d dBm", rssi));
+            signalText.setText(String.format(Locale.US, "%d dB", rssi));
             mapText.setText(String.format(Locale.US, "Обходов: %d   Точек: %d", passes.size() + (passActive ? 1 : 0), sampleCount));
         });
     }
@@ -1146,11 +1176,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             super.onDraw(canvas);
             float w = getWidth(), h = getHeight();
             List<WallSegment> walls = wallSegments.get();
-            if (samples.isEmpty() && walls.isEmpty()) {
-                paint.setColor(0xffb8c8ce); paint.setTextSize(dp(12));
-                canvas.drawText("Точки Wi-Fi появятся после начала обхода", dp(12), h/2, paint);
-                return;
-            }
+            boolean showHint = samples.isEmpty() && !passActive;
 
             float minX = -5f, maxX = 5f, minY = -5f, maxY = 5f;
             for (Sample p : samples) {
@@ -1213,6 +1239,19 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             paint.setColor(0xffb8c8ce);
             paint.setTextSize(dp(10));
             canvas.drawText(String.format(Locale.US, "Масштаб: %.1f× · жесты: перемещение / zoom", userZoom), dp(8), h - dp(8), paint);
+            if (showHint) {
+                String[] lines = {"Нажмите СТАРТ.", "Камеру держите вертикально.", "Двигайтесь медленно."};
+                paint.setColor(0xffe8f0f2);
+                paint.setTextSize(dp(17));
+                paint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                paint.setTextAlign(Paint.Align.CENTER);
+                float lineHeight = dp(27);
+                float startY = h * 0.5f - lineHeight;
+                for (int i = 0; i < lines.length; i++)
+                    canvas.drawText(lines[i], w * 0.5f, startY + i * lineHeight, paint);
+                paint.setTextAlign(Paint.Align.LEFT);
+                paint.setTypeface(Typeface.DEFAULT);
+            }
         }
     }
 }
