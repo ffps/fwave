@@ -767,7 +767,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     private void updateWallPlanes(Frame frame) {
         if (!mapReady || session == null) return;
         long timestamp = frame.getTimestamp();
-        if (timestamp - lastPlaneUpdateNs < 250_000_000L) return;
+        if (timestamp - lastPlaneUpdateNs < 100_000_000L) return;
         lastPlaneUpdateNs = timestamp;
 
         for (Plane plane : session.getAllTrackables(Plane.class)) {
@@ -798,7 +798,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                         points[next][0], points[next][1]);
                 float length = (float)Math.hypot(segment.x2 - segment.x1, segment.y2 - segment.y1);
                 // Ignore short polygon edges: they are usually wall thickness/end caps, not room walls.
-                if (length < 0.45f) continue;
+                if (length < 0.25f) continue;
                 if (!wallAngleSet && length >= 0.8f) {
                     mapWallAngle = (float)Math.atan2(segment.y2 - segment.y1, segment.x2 - segment.x1);
                     wallAngleSet = true;
@@ -817,6 +817,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             display.add(new MergedWall(wall.x1, wall.y1, wall.x2, wall.y2, wall.support));
         }
         appendCornerExtensions(current, display);
+        trimCornerTails(display);
         wallSegments.set(current);
         mergedWalls.set(display);
         mapView.postInvalidate();
@@ -874,6 +875,78 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         }
     }
 
+    // Remove short overhangs where a perpendicular wall clearly forms the corner.
+    // Only trim when the crossing wall ends at the intersection and both walls are supported.
+    private void trimCornerTails(List<MergedWall> display) {
+        final double limit = cornerExtension;
+        final double ux = Math.cos(mapWallAngle);
+        final double uy = Math.sin(mapWallAngle);
+        final double vx = -uy;
+        final double vy = ux;
+
+        for (int i = 0; i < display.size(); i++) {
+            MergedWall first = display.get(i);
+            if (first.support < 2) continue;
+            for (int j = i + 1; j < display.size(); j++) {
+                MergedWall second = display.get(j);
+                if (second.support < 2) continue;
+
+                double firstDx = first.x2 - first.x1;
+                double firstDy = first.y2 - first.y1;
+                double secondDx = second.x2 - second.x1;
+                double secondDy = second.y2 - second.y1;
+                int firstAxis = Math.abs(firstDx * ux + firstDy * uy)
+                        >= Math.abs(firstDx * vx + firstDy * vy) ? 0 : 1;
+                int secondAxis = Math.abs(secondDx * ux + secondDy * uy)
+                        >= Math.abs(secondDx * vx + secondDy * vy) ? 0 : 1;
+                if (firstAxis == secondAxis) continue;
+
+                MergedWall a = firstAxis == 0 ? first : second;
+                MergedWall b = firstAxis == 1 ? first : second;
+                int aIndex = firstAxis == 0 ? i : j;
+                int bIndex = firstAxis == 1 ? i : j;
+
+                double offsetA = ((-uy) * a.x1 + ux * a.y1
+                        + (-uy) * a.x2 + ux * a.y2) * 0.5;
+                double offsetB = (-ux * b.x1 - uy * b.y1
+                        - ux * b.x2 - uy * b.y2) * 0.5;
+                double a1 = a.x1 * ux + a.y1 * uy;
+                double a2 = a.x2 * ux + a.y2 * uy;
+                double b1 = b.x1 * vx + b.y1 * vy;
+                double b2 = b.x2 * vx + b.y2 * vy;
+                double aLo = Math.min(a1, a2), aHi = Math.max(a1, a2);
+                double bLo = Math.min(b1, b2), bHi = Math.max(b1, b2);
+                double atA = -offsetB;
+                double atB = offsetA;
+                double distanceA = Math.min(Math.abs(atA - aLo), Math.abs(atA - aHi));
+                double distanceB = Math.min(Math.abs(atB - bLo), Math.abs(atB - bHi));
+
+                // A ends at the corner; shorten B if it continues a little past it.
+                if (distanceA <= 0.20 && atB > bLo && atB < bHi
+                        && Math.min(atB - bLo, bHi - atB) <= limit) {
+                    double newLo = atB - bLo <= bHi - atB ? atB : bLo;
+                    double newHi = atB - bLo <= bHi - atB ? bHi : atB;
+                    display.set(bIndex, new MergedWall(
+                            (float)(vx * newLo - ux * offsetB),
+                            (float)(vy * newLo - uy * offsetB),
+                            (float)(vx * newHi - ux * offsetB),
+                            (float)(vy * newHi - uy * offsetB), b.support));
+                }
+                // B ends at the corner; shorten A if it continues a little past it.
+                if (distanceB <= 0.20 && atA > aLo && atA < aHi
+                        && Math.min(atA - aLo, aHi - atA) <= limit) {
+                    double newLo = atA - aLo <= aHi - atA ? atA : aLo;
+                    double newHi = atA - aLo <= aHi - atA ? aHi : atA;
+                    display.set(aIndex, new MergedWall(
+                            (float)(ux * newLo - uy * offsetA),
+                            (float)(uy * newLo + ux * offsetA),
+                            (float)(ux * newHi - uy * offsetA),
+                            (float)(uy * newHi + ux * offsetA), a.support));
+                }
+            }
+        }
+    }
+
     private void addCornerPiece(List<MergedWall> display, List<WallSegment> walls,
                                 double from, double to, double ux, double uy,
                                 double nx, double ny, double offset) {
@@ -901,7 +974,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         double dx = incoming.x2 - incoming.x1;
         double dy = incoming.y2 - incoming.y1;
         double length = Math.hypot(dx, dy);
-        if (length < 0.45) return;
+        if (length < 0.25) return;
 
         double relative = Math.atan2(dy, dx) - base;
         int axis = Math.abs(Math.cos(relative)) >= Math.abs(Math.sin(relative)) ? 0 : 1;
@@ -1145,7 +1218,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             paint.setStrokeCap(Paint.Cap.SQUARE);
             for (MergedWall wall : drawWalls) {
                 paint.setColor(wall.support == 0 ? 0xffb8e6c4 : 0xff78939d);
-                paint.setStrokeWidth((wall.support >= 2 ? 0.18f : 0.12f));
+                paint.setStrokeWidth(0.18f);
                 canvas.drawLine(wall.x1, wall.y1, wall.x2, wall.y2, paint);
             }
 
