@@ -180,33 +180,17 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                         factory = { activity.mapViewForCompose() },
                         modifier = Modifier.fillMaxSize()
                     )
-                    if (state.selectedHistoryIndex >= 0) {
-                        Row(
-                            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp).zIndex(2f),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Text(
-                                activity.historyLabelForCompose(state.selectedHistoryIndex),
-                                color = Color.White,
-                                modifier = Modifier
-                                    .background(Color(0xCC203038), RoundedCornerShape(12.dp))
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                            )
-                        }
-                    } else {
-                        Card(
-                            modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color(0xCC203038)),
-                            shape = RoundedCornerShape(18.dp)
-                        ) {
-                            Text(
-                                state.statsText,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
+                    if (state.selectedHistoryIndex < 0) Card(
+                        modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xCC203038)),
+                        shape = RoundedCornerShape(18.dp)
+                    ) {
+                        Text(
+                            state.statsText,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelLarge
+                        )
                     }
                     if (state.running && state.selectedHistoryIndex < 0) Card(
                         modifier = Modifier.align(Alignment.BottomStart).padding(12.dp),
