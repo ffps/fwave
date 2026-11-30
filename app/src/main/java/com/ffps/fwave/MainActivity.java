@@ -51,6 +51,7 @@ import android.widget.LinearLayout;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
+import androidx.activity.ComponentActivity;
 import androidx.compose.ui.platform.ComposeView;
 import com.google.ar.core.ArCoreApk;
 import com.google.ar.core.Config;
@@ -77,7 +78,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
-public class MainActivity extends Activity implements GLSurfaceView.Renderer {
+public class MainActivity extends ComponentActivity implements GLSurfaceView.Renderer {
     private static final int CAMERA_REQUEST = 10;
     private GLSurfaceView glView;
     private FwaveUiState uiState;

@@ -21,5 +21,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Assemble debug APK
-        run: gradle --no-daemon :app:assembleDebug
+      - name: Assemble debug and optimized release APKs
+        run: |
+          gradle --no-daemon :app:assembleDebug :app:assembleRelease
+          find app/build/outputs/apk -type f -name '*.apk' -printf '%p %k KB\n'
