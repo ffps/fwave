@@ -212,22 +212,31 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             filter.setFacingDirection(CameraConfig.FacingDirection.BACK);
             List<CameraConfig> configs = session.getSupportedCameraConfigs(filter);
             CameraManager manager = (CameraManager)getSystemService(Context.CAMERA_SERVICE);
+            String firstCameraId = configs.isEmpty() ? null : configs.get(0).getCameraId();
+            boolean hasAlternateCamera = false;
+            for (CameraConfig candidate : configs) {
+                if (!candidate.getCameraId().equals(firstCameraId)) hasAlternateCamera = true;
+            }
+
             CameraConfig best = null;
             double bestFov = -1;
             long bestPixels = -1;
             for (CameraConfig candidate : configs) {
                 double fov = -1;
-                try {
-                    CameraCharacteristics c = manager.getCameraCharacteristics(candidate.getCameraId());
-                    Size sensor = c.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE);
-                    android.util.SizeF physical = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
-                    float[] focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
-                    if (physical != null && focal != null && focal.length > 0) {
-                        float shortest = focal[0];
-                        for (float value : focal) shortest = Math.min(shortest, value);
-                        fov = 2.0 * Math.atan(physical.getWidth() / (2.0 * shortest));
-                    }
-                } catch (Exception ignored) { }
+                // Different CPU resolutions for the same logical camera do not select a different lens.
+                // Compare FOV only when ARCore actually exposes a separate rear camera ID.
+                if (hasAlternateCamera) {
+                    try {
+                        CameraCharacteristics c = manager.getCameraCharacteristics(candidate.getCameraId());
+                        android.util.SizeF physical = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
+                        float[] focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+                        if (physical != null && focal != null && focal.length > 0) {
+                            float shortest = focal[0];
+                            for (float value : focal) shortest = Math.min(shortest, value);
+                            fov = 2.0 * Math.atan(physical.getWidth() / (2.0 * shortest));
+                        }
+                    } catch (Exception ignored) { }
+                }
                 Size image = candidate.getImageSize();
                 long pixels = (long)image.getWidth() * image.getHeight();
                 if (best == null || fov > bestFov + 0.0001
@@ -239,10 +248,12 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             }
             if (best != null) {
                 session.setCameraConfig(best);
-                if (bestFov > 0) {
-                    cameraDescription = String.format(Locale.US, "камера %.0f°", Math.toDegrees(bestFov));
+                if (hasAlternateCamera && bestFov > 0) {
+                    cameraDescription = String.format(Locale.US, "задняя камера %.0f°", Math.toDegrees(bestFov));
+                } else if (!hasAlternateCamera) {
+                    cameraDescription = "задняя камера (отдельный wide-модуль ARCore не открыл)";
                 } else {
-                    cameraDescription = "задняя камера";
+                    cameraDescription = "задняя камера ARCore";
                 }
             }
         } catch (Exception ignored) {
