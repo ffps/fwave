@@ -1157,12 +1157,16 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         private final ScaleGestureDetector scaleDetector;
         private float userZoom = 1f;
         private float panX, panY;
-        private float lastX, lastY;
-        private boolean dragging;
+        private float lastX, lastY, downX, downY;
+        private boolean dragging, touchMoved;
+        private float lastScale = 1f, lastCenterX, lastCenterY, lastDrawAngle;
+        private int selectedSampleIndex = -1;
+        private List<Sample> lastDrawSamples = new ArrayList<>();
         private JSONObject historyItem;
 
         void showHistory(JSONObject item) {
             historyItem = item;
+            selectedSampleIndex = -1;
             userZoom = 1f;
             panX = panY = 0f;
             invalidate();
@@ -1170,6 +1174,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
 
         void clearHistory() {
             historyItem = null;
+            selectedSampleIndex = -1;
             userZoom = 1f;
             panX = panY = 0f;
             invalidate();
@@ -1191,22 +1196,74 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             scaleDetector.onTouchEvent(event);
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    lastX = event.getX(); lastY = event.getY(); dragging = true;
+                    downX = lastX = event.getX();
+                    downY = lastY = event.getY();
+                    dragging = true;
+                    touchMoved = false;
+                    return true;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    touchMoved = true;
                     return true;
                 case MotionEvent.ACTION_MOVE:
+                    if (event.getPointerCount() > 1) touchMoved = true;
                     if (dragging && event.getPointerCount() == 1 && !scaleDetector.isInProgress()) {
-                        panX += event.getX() - lastX;
-                        panY += event.getY() - lastY;
-                        invalidate();
+                        float moveX = event.getX(), moveY = event.getY();
+                        if (Math.hypot(moveX - downX, moveY - downY)
+                                > android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop()) {
+                            touchMoved = true;
+                        }
+                        if (touchMoved) {
+                            panX += moveX - lastX;
+                            panY += moveY - lastY;
+                            invalidate();
+                        }
                     }
                     lastX = event.getX(); lastY = event.getY();
                     return true;
                 case MotionEvent.ACTION_UP:
+                    if (dragging && !touchMoved && !scaleDetector.isInProgress()) {
+                        selectSampleAt(event.getX(), event.getY());
+                    }
+                    dragging = false;
+                    return true;
                 case MotionEvent.ACTION_CANCEL:
                     dragging = false;
+                    touchMoved = true;
                     return true;
             }
             return true;
+        }
+
+        private void selectSampleAt(float screenX, float screenY) {
+            if (lastScale <= 0f || lastDrawSamples.isEmpty()) return;
+
+            float dx = screenX - (getWidth() * 0.5f + panX);
+            float dy = screenY - (getHeight() * 0.5f + panY);
+            float cos = (float)Math.cos(lastDrawAngle);
+            float sin = (float)Math.sin(lastDrawAngle);
+            float worldX = lastCenterX + (cos * dx - sin * dy) / lastScale;
+            float worldY = lastCenterY + (sin * dx + cos * dy) / lastScale;
+
+            float hitRadius = dp(18) / lastScale;
+            float bestDistance = hitRadius;
+            int bestIndex = -1;
+            for (int i = 0; i < lastDrawSamples.size(); i++) {
+                Sample point = lastDrawSamples.get(i);
+                float distance = (float)Math.hypot(point.x - worldX, point.y - worldY);
+                if (distance <= bestDistance) {
+                    bestDistance = distance;
+                    bestIndex = i;
+                }
+            }
+
+            selectedSampleIndex = bestIndex;
+            if (bestIndex >= 0) {
+                Sample selected = lastDrawSamples.get(bestIndex);
+                Toast.makeText(MainActivity.this,
+                        String.format(Locale.US, "RSSI: %d dBm", selected.rssi),
+                        Toast.LENGTH_SHORT).show();
+            }
+            invalidate();
         }
 
         @Override protected void onDraw(Canvas canvas) {
@@ -1256,6 +1313,11 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             float scale = Math.max(1f, baseScale) * userZoom;
             float centerX = (minX + maxX) * 0.5f;
             float centerY = (minY + maxY) * 0.5f;
+            lastScale = scale;
+            lastCenterX = centerX;
+            lastCenterY = centerY;
+            lastDrawAngle = drawAngle;
+            lastDrawSamples = drawSamples;
 
             canvas.save();
             canvas.translate(w * 0.5f + panX, h * 0.5f + panY);
@@ -1278,7 +1340,8 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             }
 
             Sample previous = null;
-            for (Sample p : drawSamples) {
+            for (int i = 0; i < drawSamples.size(); i++) {
+                Sample p = drawSamples.get(i);
                 if (previous != null && previous.passIndex == p.passIndex) {
                     paint.setColor(0xff78939d);
                     paint.setStrokeWidth(dp(2) / scale);
@@ -1286,6 +1349,13 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 }
                 paint.setColor(p.rssi >= -55 ? 0xff21c77a : p.rssi >= -67 ? 0xffffc247 : 0xfff05b55);
                 canvas.drawCircle(p.x, p.y, dp(3) / scale, paint);
+                if (i == selectedSampleIndex) {
+                    paint.setColor(Color.WHITE);
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setStrokeWidth(dp(2) / scale);
+                    canvas.drawCircle(p.x, p.y, dp(8) / scale, paint);
+                    paint.setStyle(Paint.Style.FILL);
+                }
                 previous = p;
             }
 
