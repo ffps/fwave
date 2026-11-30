@@ -266,6 +266,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             view.setPadding(0, bars.top, 0, bars.bottom);
             return insets;
         });
+        root.requestApplyInsets();
     }
 
     private int themedColor(int attribute, int fallback) {
@@ -298,6 +299,12 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         popup.getMenu().add("История").setIcon(android.R.drawable.ic_menu_recent_history);
         popup.getMenu().add("Настройки").setIcon(android.R.drawable.ic_menu_preferences);
         popup.getMenu().add("О приложении").setIcon(android.R.drawable.ic_menu_info_details);
+        try {
+            java.lang.reflect.Field field = popup.getClass().getDeclaredField("mPopup");
+            field.setAccessible(true);
+            Object helper = field.get(popup);
+            helper.getClass().getDeclaredMethod("setForceShowIcon", boolean.class).invoke(helper, true);
+        } catch (Exception ignored) { }
         popup.setOnMenuItemClickListener(item -> {
             String name = item.getTitle().toString();
             if (name.equals("Очистить")) confirmClear();
@@ -352,7 +359,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         });
         box.addView(seek);
         android.widget.Switch theme = new android.widget.Switch(this);
-        theme.setText("Цвета из обоев"); theme.setTextColor(themedColor(android.R.attr.textColorPrimary, Color.WHITE)); theme.setChecked(wallpaperColors);
+        theme.setText("Цвет акцента из обоев"); theme.setTextColor(themedColor(android.R.attr.textColorPrimary, Color.WHITE)); theme.setChecked(wallpaperColors);
         theme.setPadding(0, dp(12), 0, dp(8));
         box.addView(theme);
         new AlertDialog.Builder(this).setTitle("Настройки").setView(box)
