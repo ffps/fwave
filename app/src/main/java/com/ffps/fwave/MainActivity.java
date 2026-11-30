@@ -412,7 +412,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
                     float px=w/2+(previous.x-(minX+maxX)/2)*scale;
                     float py=h/2+(previous.y-(minY+maxY)/2)*scale;
                     paint.setColor(0xff78939d);
-                    paint.setStrokeWidth(dp(1.5f));
+                    paint.setStrokeWidth(dp(2));
                     canvas.drawLine(px, py, x, y, paint);
                 }
                 paint.setColor(p.rssi>=-55?0xff21c77a:p.rssi>=-67?0xffffc247:0xfff05b55);
