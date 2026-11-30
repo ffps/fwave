@@ -51,6 +51,7 @@ import android.widget.LinearLayout;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
+import androidx.compose.ui.platform.ComposeView;
 import com.google.ar.core.ArCoreApk;
 import com.google.ar.core.Config;
 import com.google.ar.core.CameraConfig;
