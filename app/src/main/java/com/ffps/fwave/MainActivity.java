@@ -9,6 +9,9 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.wifi.WifiInfo;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraManager;
+import android.util.Size;
 import android.opengl.GLSurfaceView;
 import android.opengl.GLES20;
 import android.opengl.GLES11Ext;
@@ -21,6 +24,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
@@ -29,6 +34,8 @@ import android.widget.TextView;
 
 import com.google.ar.core.ArCoreApk;
 import com.google.ar.core.Config;
+import com.google.ar.core.CameraConfig;
+import com.google.ar.core.CameraConfigFilter;
 import com.google.ar.core.Coordinates2d;
 import com.google.ar.core.Frame;
 import com.google.ar.core.Plane;
@@ -42,6 +49,8 @@ import com.google.ar.core.exceptions.UnavailableDeviceNotCompatibleException;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -62,6 +71,9 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private final float[] ndcCoordinates = {-1f,-1f, 1f,-1f, -1f,1f, 1f,1f};
     private final float[] transformedCoordinates = new float[8];
     private volatile int surfaceWidth, surfaceHeight, displayRotation;
+    private int previewX, previewY, previewWidth, previewHeight;
+    private int geometryWidth, geometryHeight;
+    private String cameraDescription = "задняя камера";
     private int passSampleStart;
     private long passStartTime;
     private Session session;
@@ -80,6 +92,9 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private long lastSampleAt;
     private volatile boolean mapReady;
     private final AtomicReference<List<WallSegment>> wallSegments = new AtomicReference<>(new ArrayList<>());
+    private final Map<String, WallSegment> wallCache = new LinkedHashMap<>();
+    private boolean wallAngleSet;
+    private float mapWallAngle;
     private long lastPlaneUpdateNs;
     // ARCore pose discontinuity guard. Coordinates are corrected before reaching the sampler.
     private boolean poseInitialized, jumpPending;
@@ -166,6 +181,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
                 return;
             }
             session = new Session(this);
+            selectWideCameraConfig();
             Config config = new Config(session);
             config.setPlaneFindingMode(Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL);
             if (session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) {
@@ -175,7 +191,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             textureAssigned = false;
             glView.setVisibility(View.VISIBLE);
             if (activityResumed) session.resume();
-            statusText.setText("ARCore запущен. Наведите камеру на помещение.");
+            statusText.setText("ARCore запущен (" + cameraDescription + "). Наведите камеру на помещение.");
         } catch (Exception e) {
             statusText.setText("ARCore: " + e.getClass().getSimpleName());
         }
@@ -185,6 +201,53 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         super.onRequestPermissionsResult(requestCode, permissions, results);
         if (requestCode == CAMERA_REQUEST && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) startAr();
         else statusText.setText("Для позиционирования нужен доступ к камере.");
+    }
+
+
+    // Select the widest rear camera configuration exposed by ARCore.
+    // If the ultra-wide module is not exposed by ARCore, the main rear camera remains in use.
+    private void selectWideCameraConfig() {
+        try {
+            CameraConfigFilter filter = new CameraConfigFilter(session);
+            filter.setFacingDirection(CameraConfig.FacingDirection.BACK);
+            List<CameraConfig> configs = session.getSupportedCameraConfigs(filter);
+            CameraManager manager = (CameraManager)getSystemService(Context.CAMERA_SERVICE);
+            CameraConfig best = null;
+            double bestFov = -1;
+            long bestPixels = -1;
+            for (CameraConfig candidate : configs) {
+                double fov = -1;
+                try {
+                    CameraCharacteristics c = manager.getCameraCharacteristics(candidate.getCameraId());
+                    Size sensor = c.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE);
+                    android.util.SizeF physical = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
+                    float[] focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+                    if (physical != null && focal != null && focal.length > 0) {
+                        float shortest = focal[0];
+                        for (float value : focal) shortest = Math.min(shortest, value);
+                        fov = 2.0 * Math.atan(physical.getWidth() / (2.0 * shortest));
+                    }
+                } catch (Exception ignored) { }
+                Size image = candidate.getImageSize();
+                long pixels = (long)image.getWidth() * image.getHeight();
+                if (best == null || fov > bestFov + 0.0001
+                        || (Math.abs(fov - bestFov) <= 0.0001 && pixels > bestPixels)) {
+                    best = candidate;
+                    bestFov = fov;
+                    bestPixels = pixels;
+                }
+            }
+            if (best != null) {
+                session.setCameraConfig(best);
+                if (bestFov > 0) {
+                    cameraDescription = String.format(Locale.US, "камера %.0f°", Math.toDegrees(bestFov));
+                } else {
+                    cameraDescription = "задняя камера";
+                }
+            }
+        } catch (Exception ignored) {
+            cameraDescription = "задняя камера (по умолчанию)";
+        }
     }
 
     private void setAnchor() {
@@ -330,7 +393,28 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         try {
             if (!textureAssigned && cameraTextureId != 0) { session.setCameraTextureName(cameraTextureId); textureAssigned = true; }
             if (surfaceWidth > 0 && surfaceHeight > 0) {
-                session.setDisplayGeometry(displayRotation, surfaceWidth, surfaceHeight);
+                Size texture = session.getCameraConfig().getTextureSize();
+                float cameraAspect = (float)texture.getWidth() / (float)texture.getHeight();
+                if (displayRotation == android.view.Surface.ROTATION_0
+                        || displayRotation == android.view.Surface.ROTATION_180) {
+                    cameraAspect = 1f / cameraAspect;
+                }
+                float surfaceAspect = (float)surfaceWidth / surfaceHeight;
+                if (surfaceAspect > cameraAspect) {
+                    previewHeight = surfaceHeight;
+                    previewWidth = Math.max(1, Math.round(surfaceHeight * cameraAspect));
+                } else {
+                    previewWidth = surfaceWidth;
+                    previewHeight = Math.max(1, Math.round(surfaceWidth / cameraAspect));
+                }
+                previewX = (surfaceWidth - previewWidth) / 2;
+                previewY = (surfaceHeight - previewHeight) / 2;
+                if (geometryWidth != previewWidth || geometryHeight != previewHeight) {
+                    session.setDisplayGeometry(displayRotation, previewWidth, previewHeight);
+                    geometryWidth = previewWidth;
+                    geometryHeight = previewHeight;
+                }
+                GLES20.glViewport(0, 0, surfaceWidth, surfaceHeight);
             }
             Frame frame = session.update();
             com.google.ar.core.Camera camera = frame.getCamera();
@@ -346,7 +430,9 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             } else {
                 latestPose.set(new PoseData(0, 0, 0, 0, false));
             }
+            GLES20.glClearColor(0f, 0f, 0f, 1f);
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+            GLES20.glViewport(previewX, previewY, previewWidth, previewHeight);
             GLES20.glUseProgram(cameraProgram);
             int pos=GLES20.glGetAttribLocation(cameraProgram, "aPosition");
             int uv=GLES20.glGetAttribLocation(cameraProgram, "aTexCoord");
@@ -360,7 +446,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
             GLES20.glDisableVertexAttribArray(pos);
             GLES20.glDisableVertexAttribArray(uv);
-        } catch (CameraNotAvailableException ignored) { }
+        } catch (CameraNotAvailableException | IllegalStateException ignored) { }
     }
 
     // Reject isolated ARCore pose jumps. If a new coordinate origin persists for
@@ -459,12 +545,33 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             }
             for (int i = 0; i < count; i++) {
                 int next = (i + 1) % count;
-                updated.add(new WallSegment(points[i][0], points[i][1],
-                        points[next][0], points[next][1]));
+                WallSegment segment = new WallSegment(points[i][0], points[i][1],
+                        points[next][0], points[next][1]);
+                float length = (float)Math.hypot(segment.x2 - segment.x1, segment.y2 - segment.y1);
+                if (!wallAngleSet && length >= 0.8f) {
+                    mapWallAngle = (float)Math.atan2(segment.y2 - segment.y1, segment.x2 - segment.x1);
+                    wallAngleSet = true;
+                }
+                String key = wallKey(segment);
+                if (!wallCache.containsKey(key)) wallCache.put(key, segment);
             }
         }
-        wallSegments.set(updated);
+        while (wallCache.size() > 3000) {
+            String first = wallCache.keySet().iterator().next();
+            wallCache.remove(first);
+        }
+        wallSegments.set(new ArrayList<>(wallCache.values()));
         mapView.postInvalidate();
+    }
+
+    private String wallKey(WallSegment s) {
+        int ax = Math.round(s.x1 * 5f), ay = Math.round(s.y1 * 5f);
+        int bx = Math.round(s.x2 * 5f), by = Math.round(s.y2 * 5f);
+        if (ax > bx || (ax == bx && ay > by)) {
+            int tx = ax; ax = bx; bx = tx;
+            int ty = ay; ay = by; by = ty;
+        }
+        return ax + ":" + ay + ":" + bx + ":" + by;
     }
 
     @Override protected void onResume() {
@@ -481,12 +588,21 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         super.onPause();
         activityResumed = false;
         handler.removeCallbacks(sampler);
-        if (session != null) session.pause();
+        if (passActive) finishPass();
+        // Stop the GL thread before pausing the ARCore session to avoid update()/pause() races.
         if (glView != null) glView.onPause();
+        if (session != null) {
+            try { session.pause(); } catch (Exception ignored) { }
+        }
     }
 
     @Override protected void onDestroy() {
-        if (session != null) session.close();
+        handler.removeCallbacks(sampler);
+        if (glView != null) glView.onPause();
+        if (session != null) {
+            try { session.close(); } catch (Exception ignored) { }
+            session = null;
+        }
         super.onDestroy();
     }
 
@@ -514,59 +630,115 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
 
     private class MapView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        MapView(Context context) { super(context); setBackgroundColor(0xff101f26); }
+        private final ScaleGestureDetector scaleDetector;
+        private float userZoom = 1f;
+        private float panX, panY;
+        private float lastX, lastY;
+        private boolean dragging;
+
+        MapView(Context context) {
+            super(context);
+            setBackgroundColor(0xff101f26);
+            scaleDetector = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                @Override public boolean onScale(ScaleGestureDetector detector) {
+                    userZoom = Math.max(0.5f, Math.min(8f, userZoom * detector.getScaleFactor()));
+                    invalidate();
+                    return true;
+                }
+            });
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent event) {
+            scaleDetector.onTouchEvent(event);
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    lastX = event.getX(); lastY = event.getY(); dragging = true;
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (dragging && event.getPointerCount() == 1 && !scaleDetector.isInProgress()) {
+                        panX += event.getX() - lastX;
+                        panY += event.getY() - lastY;
+                        invalidate();
+                    }
+                    lastX = event.getX(); lastY = event.getY();
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    dragging = false;
+                    return true;
+            }
+            return true;
+        }
+
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            float w=getWidth(), h=getHeight();
-            paint.setColor(0xff29414a); paint.setStrokeWidth(dp(1));
-            canvas.drawLine(w/2, dp(8), w/2, h-dp(8), paint);
-            canvas.drawLine(dp(8), h/2, w-dp(8), h/2, paint);
+            float w = getWidth(), h = getHeight();
             List<WallSegment> walls = wallSegments.get();
             if (samples.isEmpty() && walls.isEmpty()) {
                 paint.setColor(0xffb8c8ce); paint.setTextSize(dp(12));
                 canvas.drawText("Точки Wi-Fi появятся после начала обхода", dp(12), h/2, paint);
                 return;
             }
-            float minX=Float.MAX_VALUE,maxX=-Float.MAX_VALUE,minY=Float.MAX_VALUE,maxY=-Float.MAX_VALUE;
-            for (Sample p:samples) { minX=Math.min(minX,p.x); maxX=Math.max(maxX,p.x); minY=Math.min(minY,p.y); maxY=Math.max(maxY,p.y); }
-            for (WallSegment wall:walls) {
-                minX=Math.min(minX,Math.min(wall.x1,wall.x2)); maxX=Math.max(maxX,Math.max(wall.x1,wall.x2));
-                minY=Math.min(minY,Math.min(wall.y1,wall.y2)); maxY=Math.max(maxY,Math.max(wall.y1,wall.y2));
+
+            float minX = -5f, maxX = 5f, minY = -5f, maxY = 5f;
+            for (Sample p : samples) {
+                minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+                minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
             }
-            float scale=Math.min((w-dp(30))/Math.max(1.5f,maxX-minX+0.5f),(h-dp(24))/Math.max(1.5f,maxY-minY+0.5f));
+            for (WallSegment wall : walls) {
+                minX = Math.min(minX, Math.min(wall.x1, wall.x2));
+                maxX = Math.max(maxX, Math.max(wall.x1, wall.x2));
+                minY = Math.min(minY, Math.min(wall.y1, wall.y2));
+                maxY = Math.max(maxY, Math.max(wall.y1, wall.y2));
+            }
+            float rangeX = Math.max(10f, maxX - minX);
+            float rangeY = Math.max(10f, maxY - minY);
+            float baseScale = Math.min((w - dp(30)) / rangeX, (h - dp(30)) / rangeY);
+            float scale = Math.max(1f, baseScale) * userZoom;
+            float centerX = (minX + maxX) * 0.5f;
+            float centerY = (minY + maxY) * 0.5f;
+
+            canvas.save();
+            canvas.translate(w * 0.5f + panX, h * 0.5f + panY);
+            canvas.rotate((float)-Math.toDegrees(mapWallAngle));
+            canvas.scale(scale, scale);
+            canvas.translate(-centerX, -centerY);
+
+            paint.setColor(0xff29414a);
+            paint.setStrokeWidth(dp(1) / scale);
+            canvas.drawLine(-100f, 0f, 100f, 0f, paint);
+            canvas.drawLine(0f, -100f, 0f, 100f, paint);
+
             paint.setColor(0xff68838d);
-            paint.setStrokeWidth(dp(2));
-            for (WallSegment wall:walls) {
-                float x1=w/2+(wall.x1-(minX+maxX)/2)*scale;
-                float y1=h/2+(wall.y1-(minY+maxY)/2)*scale;
-                float x2=w/2+(wall.x2-(minX+maxX)/2)*scale;
-                float y2=h/2+(wall.y2-(minY+maxY)/2)*scale;
-                canvas.drawLine(x1, y1, x2, y2, paint);
+            paint.setStrokeWidth(dp(2) / scale);
+            for (WallSegment wall : walls) {
+                canvas.drawLine(wall.x1, wall.y1, wall.x2, wall.y2, paint);
             }
+
             Sample previous = null;
-            for (Sample p:samples) {
-                float x=w/2+(p.x-(minX+maxX)/2)*scale;
-                float y=h/2+(p.y-(minY+maxY)/2)*scale;
+            for (Sample p : samples) {
                 if (previous != null && previous.passIndex == p.passIndex) {
-                    float px=w/2+(previous.x-(minX+maxX)/2)*scale;
-                    float py=h/2+(previous.y-(minY+maxY)/2)*scale;
                     paint.setColor(0xff78939d);
-                    paint.setStrokeWidth(dp(2));
-                    canvas.drawLine(px, py, x, y, paint);
+                    paint.setStrokeWidth(dp(2) / scale);
+                    canvas.drawLine(previous.x, previous.y, p.x, p.y, paint);
                 }
-                paint.setColor(p.rssi>=-55?0xff21c77a:p.rssi>=-67?0xffffc247:0xfff05b55);
-                canvas.drawCircle(x,y,dp(3),paint);
+                paint.setColor(p.rssi >= -55 ? 0xff21c77a : p.rssi >= -67 ? 0xffffc247 : 0xfff05b55);
+                canvas.drawCircle(p.x, p.y, dp(3) / scale, paint);
                 previous = p;
             }
-            float originX=w/2+(0f-(minX+maxX)/2)*scale;
-            float originY=h/2+(0f-(minY+maxY)/2)*scale;
+
             paint.setColor(Color.WHITE);
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(dp(2));
-            canvas.drawCircle(originX, originY, dp(7), paint);
+            paint.setStrokeWidth(dp(2) / scale);
+            canvas.drawCircle(0f, 0f, dp(7) / scale, paint);
             paint.setStyle(Paint.Style.FILL);
+            paint.setTextSize(dp(10) / scale);
+            canvas.drawText("AP", dp(9) / scale, -dp(7) / scale, paint);
+            canvas.restore();
+
+            paint.setColor(0xffb8c8ce);
             paint.setTextSize(dp(10));
-            canvas.drawText("AP", originX+dp(9), originY-dp(7), paint);
+            canvas.drawText(String.format(Locale.US, "Масштаб: %.1f× · жесты: перемещение / zoom", userZoom), dp(8), h - dp(8), paint);
         }
     }
 }
