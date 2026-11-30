@@ -59,6 +59,9 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private FloatBuffer quadVertices, quadTexCoords;
     private final float[] ndcCoordinates = {-1f,-1f, 1f,-1f, -1f,1f, 1f,1f};
     private final float[] transformedCoordinates = new float[8];
+    private volatile int surfaceWidth, surfaceHeight, displayRotation;
+    private int passSampleStart;
+    private long passStartTime;
     private Session session;
     private boolean installRequested;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -176,6 +179,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         }
         if (passActive) { finishPass(); return; }
         passAnchor = pose;
+        passSampleStart = samples.size();
+        passStartTime = System.currentTimeMillis();
         if (firstAnchor == null) {
             firstAnchor = pose;
             baseYaw = pose.yaw;
@@ -189,6 +194,24 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
 
     private void finishPass() {
         if (!passActive) return;
+        PoseData endPose = latestPose.get();
+        if (endPose != null && endPose.tracking && passAnchor != null) {
+            float dx = endPose.x - passAnchor.x;
+            float dz = endPose.z - passAnchor.z;
+            float angle = baseYaw - passAnchor.yaw;
+            float c = (float)Math.cos(angle), sn = (float)Math.sin(angle);
+            float endX = dx * c - dz * sn;
+            float endY = dx * sn + dz * c;
+            long endTime = System.currentTimeMillis();
+            long duration = Math.max(1L, endTime - passStartTime);
+            for (int i = passSampleStart; i < samples.size(); i++) {
+                Sample point = samples.get(i);
+                float progress = Math.max(0f, Math.min(1f, (point.time - passStartTime) / (float)duration));
+                point.x -= endX * progress;
+                point.y -= endY * progress;
+            }
+            mapView.postInvalidate();
+        }
         passActive = false;
         passes.add(new Pass(sampleCount));
         anchorButton.setText("Я возле точки доступа");
@@ -207,7 +230,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         lastRssi = rssi;
         float dx = pose.x - passAnchor.x;
         float dz = pose.z - passAnchor.z;
-        float c = (float)Math.cos(baseYaw), s = (float)Math.sin(baseYaw);
+        float angle = baseYaw - passAnchor.yaw;
+        float c = (float)Math.cos(angle), s = (float)Math.sin(angle);
         float x = dx * c - dz * s;
         float y = dx * s + dz * c;
         samples.add(new Sample(x, y, rssi, now));
@@ -235,6 +259,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     }
 
     @Override public void onSurfaceCreated(GL10 gl, EGLConfig config) {
+        textureAssigned = false;
         int[] ids = new int[1];
         GLES20.glGenTextures(1, ids, 0);
         cameraTextureId = ids[0];
@@ -254,7 +279,12 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
     }
-    @Override public void onSurfaceChanged(GL10 gl, int width, int height) { GLES20.glViewport(0, 0, width, height); }
+    @Override public void onSurfaceChanged(GL10 gl, int width, int height) {
+        surfaceWidth = width;
+        surfaceHeight = height;
+        displayRotation = getWindowManager().getDefaultDisplay().getRotation();
+        GLES20.glViewport(0, 0, width, height);
+    }
 
     private FloatBuffer floatBuffer(float[] values) {
         FloatBuffer b=ByteBuffer.allocateDirect(values.length*4).order(ByteOrder.nativeOrder()).asFloatBuffer();
@@ -275,6 +305,9 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         }
         try {
             if (!textureAssigned && cameraTextureId != 0) { session.setCameraTextureName(cameraTextureId); textureAssigned = true; }
+            if (surfaceWidth > 0 && surfaceHeight > 0) {
+                session.setDisplayGeometry(displayRotation, surfaceWidth, surfaceHeight);
+            }
             Frame frame = session.update();
             com.google.ar.core.Camera camera = frame.getCamera();
             frame.transformCoordinates2d(Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES, ndcCoordinates, Coordinates2d.TEXTURE_NORMALIZED, transformedCoordinates);
@@ -284,7 +317,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             if (tracking) {
                 float[] t = camera.getPose().getTranslation();
                 float[] q = camera.getPose().getRotationQuaternion();
-                float yaw = (float)Math.atan2(2f * (q[3]*q[2] + q[0]*q[1]), 1f - 2f*(q[1]*q[1] + q[2]*q[2]));
+                float yaw = (float)Math.atan2(2f * (q[3]*q[1] + q[0]*q[2]), 1f - 2f*(q[1]*q[1] + q[2]*q[2]));
                 latestPose.set(new PoseData(t[0], t[2], yaw, true));
             } else {
                 latestPose.set(new PoseData(0, 0, 0, false));
@@ -334,7 +367,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         PoseData(float x, float z, float yaw, boolean tracking) { this.x=x; this.z=z; this.yaw=yaw; this.tracking=tracking; }
     }
     private static class Sample {
-        final float x, y; final int rssi; final long time;
+        float x, y; final int rssi; final long time;
         Sample(float x, float y, int rssi, long time) { this.x=x; this.y=y; this.rssi=rssi; this.time=time; }
     }
     private static class Pass { final int count; Pass(int count) { this.count=count; } }
