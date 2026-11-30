@@ -246,7 +246,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         diagnosticLog.append(line);
         if (diagnosticLog.length() > 50000) diagnosticLog.delete(0, diagnosticLog.length() - 50000);
         android.util.Log.i("fWave", message);
-        if (uiState != null) runOnUiThread(() -> uiState.setLogText(diagnosticLog.toString()));
+        if (uiState != null) runOnUiThread(() -> uiState.updateLogText(diagnosticLog.toString()));
     }
 
     private void openUrl(String url) {
@@ -255,7 +255,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     }
 
     public void checkForUpdateFromCompose() {
-        if (uiState != null) uiState.setUpdateChecking(true);
+        if (uiState != null) uiState.updateUpdateChecking(true);
         new Thread(() -> {
             String target = null, latest = null, error = null;
             try {
@@ -274,7 +274,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             final String targetUrl = target, version = latest, failure = error;
             runOnUiThread(() -> {
                 if (uiState == null) return;
-                uiState.setUpdateChecking(false);
+                uiState.updateUpdateChecking(false);
                 if (failure != null) uiState.setUpdateResult("Ошибка проверки обновлений: " + failure, "");
                 else if (version.equals("v" + BuildConfig.VERSION_NAME))
                     uiState.setUpdateResult("Установлена последняя версия " + version, "");

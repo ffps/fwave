@@ -65,8 +65,8 @@ class FwaveUiState(initialCornerExtension: Float, initialWallpaperColors: Boolea
         cornerExtension = extension
         wallpaperColors = dynamicColors
     }
-    fun setLogText(value: String) { logText = value }
-    fun setUpdateChecking(value: Boolean) { updateChecking = value }
+    fun updateLogText(value: String) { logText = value }
+    fun updateUpdateChecking(value: Boolean) { updateChecking = value }
     fun setUpdateResult(message: String, url: String) {
         updateMessage = message
         updateUrl = url
