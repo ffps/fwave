@@ -169,8 +169,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         glView.setRenderer(this);
         glView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
         cameraFrame = new FrameLayout(this);
-        FrameLayout.LayoutParams cameraParams = new FrameLayout.LayoutParams(dp(124), dp(176), Gravity.TOP | Gravity.END);
-        cameraParams.setMargins(0, dp(68), dp(12), 0);
+        FrameLayout.LayoutParams cameraParams = new FrameLayout.LayoutParams(dp(124), dp(176), Gravity.BOTTOM | Gravity.RIGHT);
+        cameraParams.setMargins(0, 0, dp(12), dp(12));
         glView.setZOrderMediaOverlay(true);
         GradientDrawable previewShape = new GradientDrawable();
         previewShape.setColor(Color.TRANSPARENT);
@@ -181,23 +181,21 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         cameraFrame.addView(new PreviewBorder(this), new FrameLayout.LayoutParams(-1, -1));
         cameraFrame.setElevation(dp(8));
         root.addView(cameraFrame, cameraParams);
-        cameraFrame.post(() -> {
-            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) cameraFrame.getLayoutParams();
-            lp.gravity = Gravity.TOP | Gravity.LEFT;
-            lp.leftMargin = Math.max(0, root.getWidth() - cameraFrame.getWidth() - dp(12));
-            lp.topMargin = dp(68);
-            cameraFrame.setLayoutParams(lp);
-        });
         glView.setOnTouchListener((view, event) -> {
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
+                    FrameLayout.LayoutParams startLp = (FrameLayout.LayoutParams) cameraFrame.getLayoutParams();
+                    startLp.gravity = Gravity.TOP | Gravity.LEFT;
+                    startLp.leftMargin = cameraFrame.getLeft(); startLp.topMargin = cameraFrame.getTop();
+                    startLp.rightMargin = 0; startLp.bottomMargin = 0;
+                    cameraFrame.setLayoutParams(startLp);
                     cameraDragX = event.getRawX(); cameraDragY = event.getRawY(); return true;
                 case MotionEvent.ACTION_MOVE:
                     float dx = event.getRawX() - cameraDragX, dy = event.getRawY() - cameraDragY;
                     FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) cameraFrame.getLayoutParams();
                     lp.gravity = Gravity.TOP | Gravity.LEFT;
                     lp.leftMargin = Math.max(0, Math.min(root.getWidth() - cameraFrame.getWidth(), lp.leftMargin + Math.round(dx)));
-                    lp.topMargin = Math.max(dp(56), Math.min(root.getHeight() - cameraFrame.getHeight(), lp.topMargin + Math.round(dy)));
+                    lp.topMargin = Math.max(dp(4), Math.min(root.getHeight() - cameraFrame.getHeight() - dp(12), lp.topMargin + Math.round(dy)));
                     cameraFrame.setLayoutParams(lp); cameraDragX = event.getRawX(); cameraDragY = event.getRawY(); return true;
                 default: return true;
             }
@@ -233,9 +231,9 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         signalText.setGravity(Gravity.CENTER);
         signalText.setTypeface(null, Typeface.BOLD);
         signalText.setPadding(dp(15), dp(10), dp(15), dp(10));
-        signalText.setBackground(roundPanel(0x99000000));
+        signalText.setBackground(roundPanel(0xb8203038));
         FrameLayout.LayoutParams signalLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.LEFT);
-        signalLp.setMargins(dp(12), 0, 0, dp(164));
+        signalLp.setMargins(dp(12), 0, 0, dp(12));
         root.addView(signalText, signalLp);
 
         LinearLayout panel = new LinearLayout(this);
@@ -260,16 +258,27 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         FrameLayout.LayoutParams panelParams = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
         root.addView(panel, panelParams);
 
-        cameraFrame.post(() -> {
-            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) cameraFrame.getLayoutParams();
-            lp.gravity = Gravity.BOTTOM | Gravity.RIGHT;
-            lp.leftMargin = 0; lp.rightMargin = dp(12);
-            lp.topMargin = 0; lp.bottomMargin = dp(164);
-            cameraFrame.setLayoutParams(lp);
-        });
         applyTheme();
         cameraFrame.bringToFront();
         setContentView(root);
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            android.graphics.Insets bars = insets.getInsets(android.view.WindowInsets.Type.systemBars());
+            view.setPadding(0, bars.top, 0, bars.bottom);
+            return insets;
+        });
+    }
+
+    private int themedColor(int attribute, int fallback) {
+        android.util.TypedValue value = new android.util.TypedValue();
+        return getTheme().resolveAttribute(attribute, value, true) ? value.data : fallback;
+    }
+
+    private Button dialogButton(String title) {
+        Button button = new Button(this);
+        button.setAllCaps(false); button.setText(title); button.setTextColor(Color.WHITE);
+        button.setBackground(roundButton(themedColor(android.R.attr.colorAccent, 0xff01bea7)));
+        button.setMinHeight(dp(44));
+        return button;
     }
 
     private GradientDrawable roundButton(int color) {
@@ -284,10 +293,11 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
 
     private void showMainMenu(View anchor) {
         PopupMenu popup = new PopupMenu(this, anchor);
-        popup.getMenu().add("Очистить");
-        popup.getMenu().add("История");
-        popup.getMenu().add("Настройки");
-        popup.getMenu().add("О приложении");
+        if (!samples.isEmpty() || !passes.isEmpty() || !wallCache.isEmpty())
+            popup.getMenu().add("Очистить").setIcon(android.R.drawable.ic_menu_delete);
+        popup.getMenu().add("История").setIcon(android.R.drawable.ic_menu_recent_history);
+        popup.getMenu().add("Настройки").setIcon(android.R.drawable.ic_menu_preferences);
+        popup.getMenu().add("О приложении").setIcon(android.R.drawable.ic_menu_info_details);
         popup.setOnMenuItemClickListener(item -> {
             String name = item.getTitle().toString();
             if (name.equals("Очистить")) confirmClear();
@@ -305,6 +315,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         if (startStopButton != null) startStopButton.setBackground(roundButton(passActive ? 0xffd94343 : accent));
         getWindow().setStatusBarColor(0xff101b20);
         getWindow().setNavigationBarColor(0xff101b20);
+        getWindow().getDecorView().setSystemUiVisibility(0);
     }
 
     private void confirmClear() {
@@ -329,7 +340,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private void showSettings() {
         LinearLayout box = new LinearLayout(this); box.setPadding(dp(22), dp(12), dp(22), dp(4));
         box.setOrientation(LinearLayout.VERTICAL);
-        TextView label = text("Длина достраивания угла: " + String.format(Locale.US, "%.1f м", cornerExtension), 15, Color.WHITE);
+        TextView label = text("Длина достраивания угла: " + String.format(Locale.US, "%.1f м", cornerExtension), 15, themedColor(android.R.attr.textColorPrimary, Color.WHITE));
         box.addView(label);
         SeekBar seek = new SeekBar(this); seek.setMax(20); seek.setProgress(Math.max(0, Math.min(20, Math.round((cornerExtension - 0.5f) * 10))));
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -341,7 +352,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         });
         box.addView(seek);
         android.widget.Switch theme = new android.widget.Switch(this);
-        theme.setText("Цвета из обоев"); theme.setTextColor(Color.WHITE); theme.setChecked(wallpaperColors);
+        theme.setText("Цвета из обоев"); theme.setTextColor(themedColor(android.R.attr.textColorPrimary, Color.WHITE)); theme.setChecked(wallpaperColors);
+        theme.setPadding(0, dp(12), 0, dp(8));
         box.addView(theme);
         new AlertDialog.Builder(this).setTitle("Настройки").setView(box)
                 .setNegativeButton("Отмена", (d,w) -> { cornerExtension = preferences.getFloat("corner_extension", 1.4f); wallpaperColors = preferences.getBoolean("wallpaper_colors", true); })
@@ -356,18 +368,22 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         LinearLayout box = new LinearLayout(this); box.setPadding(dp(20), dp(12), dp(20), dp(8)); box.setOrientation(LinearLayout.VERTICAL);
         ImageView icon = new ImageView(this); icon.setImageResource(R.mipmap.ic_launcher);
         LinearLayout iconRow = new LinearLayout(this); iconRow.setGravity(Gravity.CENTER); iconRow.addView(icon, new LinearLayout.LayoutParams(dp(76), dp(76))); box.addView(iconRow);
-        TextView version = text("fWave " + BuildConfig.VERSION_NAME, 18, Color.WHITE); version.setGravity(Gravity.CENTER); box.addView(version);
+        TextView version = text("fWave " + BuildConfig.VERSION_NAME, 18, themedColor(android.R.attr.textColorPrimary, Color.WHITE)); version.setGravity(Gravity.CENTER); box.addView(version);
         TextView link = text("github.com/ffps/fwave", 14, 0xff70cbbb); link.setGravity(Gravity.CENTER);
         link.setOnClickListener(v -> openUrl("https://github.com/ffps/fwave")); box.addView(link);
-        Button update = new Button(this); update.setAllCaps(false); update.setText("Проверить обновление");
+        Button update = dialogButton("Проверить обновление");
         update.setOnClickListener(v -> checkForUpdate(update)); box.addView(update);
-        Button log = new Button(this); log.setAllCaps(false); log.setText("Журнал диагностики"); log.setOnClickListener(v -> showLog()); box.addView(log);
+        Button log = dialogButton("Журнал диагностики"); log.setOnClickListener(v -> showLog()); box.addView(log);
         new AlertDialog.Builder(this).setTitle("О приложении").setView(box).setPositiveButton("Закрыть", null).show();
     }
 
     private void showLog() {
-        TextView content = text(diagnosticLog.toString(), 12, Color.WHITE); content.setTextIsSelectable(true);
-        ScrollView scroll = new ScrollView(this); scroll.addView(content);
+        TextView content = text(diagnosticLog.length() == 0 ? "Журнал пока пуст." : diagnosticLog.toString(), 12, themedColor(android.R.attr.textColorPrimary, Color.WHITE));
+        content.setTextIsSelectable(true); content.setPadding(dp(16), dp(12), dp(16), dp(12));
+        content.setTypeface(Typeface.MONOSPACE);
+        ScrollView scroll = new ScrollView(this); scroll.setFillViewport(true);
+        scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(360)));
         new AlertDialog.Builder(this).setTitle("Журнал").setView(scroll).setNeutralButton("Очистить", (d,w) -> { diagnosticLog.setLength(0); logEvent("Журнал очищен"); })
                 .setPositiveButton("Закрыть", null).show();
     }
@@ -1241,9 +1257,9 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             paint.setTextSize(dp(10));
             canvas.drawText(String.format(Locale.US, "Масштаб: %.1f× · жесты: перемещение / zoom", userZoom), dp(8), h - dp(8), paint);
             if (showHint) {
-                String[] lines = {"Нажмите СТАРТ.", "Камеру держите вертикально.", "Двигайтесь медленно."};
-                paint.setColor(0xffe8f0f2);
-                paint.setTextSize(dp(17));
+                String[] lines = {"Нажмите СТАРТ.", "Телефон держите вертикально.", "Двигайтесь медленно."};
+                paint.setColor(0xbfe8f0f2);
+                paint.setTextSize(dp(15));
                 paint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
                 paint.setTextAlign(Paint.Align.CENTER);
                 float lineHeight = dp(27);
