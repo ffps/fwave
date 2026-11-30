@@ -1,0 +1,32 @@
+# fWave
+
+Android Wi-Fi signal mapping prototype.
+
+- Package: `com.ffps.fwave`
+- Minimum Android: API 31
+- Target SDK: 35
+- ARCore-based motion tracking with a live camera preview.
+- Current Wi-Fi RSSI sampling at approximately 2 Hz.
+- A local 2D plot of collected signal samples.
+
+## Prototype 0.0.1 scope
+
+This build is intended to validate ARCore tracking and RSSI collection on a Samsung S23.
+
+1. Grant camera permission and allow ARCore to install/update if requested.
+2. Wait until tracking starts.
+3. Stand near the access point and tap **Я возле точки доступа**.
+4. Walk slowly through the room.
+5. Tap **Я возле точки доступа** again to finish the pass.
+6. Tap it once more to start another pass.
+
+The current prototype keeps data in memory for the lifetime of the app. It does not yet persist sessions, reconstruct wall geometry, or perform full SLAM loop-closure optimization. The plot shows collected samples in the local coordinate frame; it is a diagnostic view, not a finished heatmap.
+
+## Build
+
+Open with Android Studio or run `gradle :app:assembleDebug`.
+
+Release builds are produced by GitHub Actions and signed with repository secrets:
+`KEYSTORE_BASE64`, `KEY_ALIAS`, `KEYSTORE_PASSWORD`, `KEY_PASSWORD`.
+
+A commit on `main` containing `[release vX.Y.Z]` or a pushed tag `vX.Y.Z` creates a signed release APK named `fWave-X.Y.Z.apk`.
