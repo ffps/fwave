@@ -170,93 +170,117 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
             },
             bottomBar = {}
         ) { innerPadding ->
-            BoxWithConstraints(
+            Column(
                 modifier = Modifier.fillMaxSize().padding(innerPadding)
             ) {
-                AndroidView(
-                    factory = { activity.mapViewForCompose() },
-                    modifier = Modifier.fillMaxSize()
-                )
+                BoxWithConstraints(
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                ) {
+                    AndroidView(
+                        factory = { activity.mapViewForCompose() },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    if (state.selectedHistoryIndex >= 0) {
+                        Row(
+                            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp).zIndex(2f),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                activity.historyLabelForCompose(state.selectedHistoryIndex),
+                                color = Color.White,
+                                modifier = Modifier
+                                    .background(Color(0xCC203038), RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    } else {
+                        Card(
+                            modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xCC203038)),
+                            shape = RoundedCornerShape(18.dp)
+                        ) {
+                            Text(
+                                state.statsText,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+                    if (state.running && state.selectedHistoryIndex < 0) Card(
+                        modifier = Modifier.align(Alignment.BottomStart).padding(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xCC203038)),
+                        shape = RoundedCornerShape(18.dp)
+                    ) {
+                        Text(
+                            state.rssiText,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    val density = androidx.compose.ui.platform.LocalDensity.current
+                    val maxWidthPx = with(density) { maxWidth.toPx() }
+                    val maxHeightPx = with(density) { maxHeight.toPx() }
+                    // Keep GLSurfaceView attached even while the preview is hidden.
+                    // ARCore produces tracking poses only while the GL renderer is drawing frames.
+                    AndroidView(
+                        factory = { activity.cameraViewForCompose() },
+                        modifier = Modifier.align(Alignment.BottomEnd)
+                            .offset { IntOffset(cameraOffsetX.roundToInt(), cameraOffsetY.roundToInt()) }
+                            .padding(12.dp)
+                            .size(if (state.running && state.selectedHistoryIndex < 0) 124.dp else 1.dp,
+                                if (state.running && state.selectedHistoryIndex < 0) 176.dp else 1.dp)
+                            .then(if (state.running && state.selectedHistoryIndex < 0) {
+                                Modifier.clip(RoundedCornerShape(12.dp))
+                                    .border(1.dp, Color(0xFFD5E1E5), RoundedCornerShape(12.dp))
+                            } else Modifier.alpha(0f))
+                            .pointerInput(maxWidthPx, maxHeightPx) {
+                                detectDragGestures { change, drag ->
+                                    change.consume()
+                                    val minX = -maxOf(0f, maxWidthPx - 148.dp.toPx())
+                                    val minY = -maxOf(0f, maxHeightPx - 200.dp.toPx())
+                                    cameraOffsetX = (cameraOffsetX + drag.x).coerceIn(minX, 0f)
+                                    cameraOffsetY = (cameraOffsetY + drag.y).coerceIn(minY, 0f)
+                                }
+                            }
+                    )
+                }
                 if (state.selectedHistoryIndex >= 0) {
                     Row(
-                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp).zIndex(2f),
+                        modifier = Modifier.fillMaxWidth().height(72.dp)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         OutlinedButton(
                             onClick = { activity.saveHistoryToDownloadsFromCompose(state.selectedHistoryIndex) },
-                            modifier = Modifier.weight(1f).height(48.dp)
+                            modifier = Modifier.weight(1f).fillMaxHeight()
                         ) { Text("СОХРАНИТЬ") }
                         Button(
                             onClick = { state.dialog = "history_delete" },
-                            modifier = Modifier.weight(1f).height(48.dp),
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                         ) { Text("УДАЛИТЬ") }
                     }
                 } else {
-                    Button(
-                        onClick = { activity.onStartStopFromCompose() },
-                        modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp)
-                            .width(180.dp).height(52.dp).zIndex(2f),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (state.running) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                        ),
-                        shape = RoundedCornerShape(26.dp)
+                    Box(
+                        modifier = Modifier.fillMaxWidth().height(76.dp)
                     ) {
-                        Text(if (state.running) "СТОП" else "СТАРТ", fontWeight = FontWeight.Bold)
+                        Button(
+                            onClick = { activity.onStartStopFromCompose() },
+                            modifier = Modifier.align(Alignment.Center)
+                                .width(180.dp).height(52.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (state.running) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                            ),
+                            shape = RoundedCornerShape(26.dp)
+                        ) {
+                            Text(if (state.running) "СТОП" else "СТАРТ", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
-                if (state.selectedHistoryIndex < 0) Card(
-                    modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xCC203038)),
-                    shape = RoundedCornerShape(18.dp)
-                ) {
-                    Text(
-                        state.statsText,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
-                if (state.running && state.selectedHistoryIndex < 0) Card(
-                    modifier = Modifier.align(Alignment.BottomStart).padding(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xCC203038)),
-                    shape = RoundedCornerShape(18.dp)
-                ) {
-                    Text(
-                        state.rssiText,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
-                        color = Color.White,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                val density = androidx.compose.ui.platform.LocalDensity.current
-                val maxWidthPx = with(density) { maxWidth.toPx() }
-                val maxHeightPx = with(density) { maxHeight.toPx() }
-                // Keep GLSurfaceView attached even while its preview is hidden.
-                // ARCore produces tracking poses only while the GL renderer is drawing frames.
-                AndroidView(
-                    factory = { activity.cameraViewForCompose() },
-                    modifier = Modifier.align(Alignment.BottomEnd)
-                        .offset { IntOffset(cameraOffsetX.roundToInt(), cameraOffsetY.roundToInt()) }
-                        .padding(12.dp)
-                        .size(if (state.running && state.selectedHistoryIndex < 0) 124.dp else 1.dp,
-                            if (state.running && state.selectedHistoryIndex < 0) 176.dp else 1.dp)
-                        .then(if (state.running && state.selectedHistoryIndex < 0) {
-                            Modifier.clip(RoundedCornerShape(12.dp))
-                                .border(1.dp, Color(0xFFD5E1E5), RoundedCornerShape(12.dp))
-                        } else Modifier.alpha(0f))
-                        .pointerInput(maxWidthPx, maxHeightPx) {
-                            detectDragGestures { change, drag ->
-                                change.consume()
-                                val minX = -maxOf(0f, maxWidthPx - 148.dp.toPx())
-                                val minY = -maxOf(0f, maxHeightPx - 200.dp.toPx())
-                                cameraOffsetX = (cameraOffsetX + drag.x).coerceIn(minX, 0f)
-                                cameraOffsetY = (cameraOffsetY + drag.y).coerceIn(minY, 0f)
-                            }
-                        }
-                )
             }
         }
 
