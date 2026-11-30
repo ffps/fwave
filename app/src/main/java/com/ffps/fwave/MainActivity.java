@@ -589,7 +589,6 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         if (timestamp - lastPlaneUpdateNs < 250_000_000L) return;
         lastPlaneUpdateNs = timestamp;
 
-        List<WallSegment> updated = new ArrayList<>();
         for (Plane plane : session.getAllTrackables(Plane.class)) {
             if (plane.getTrackingState() != TrackingState.TRACKING
                     || plane.getType() != Plane.Type.VERTICAL
@@ -611,25 +610,33 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
                 points[i][0] = dx * mapRightX + dz * mapRightZ;
                 points[i][1] = dx * mapForwardX + dz * mapForwardZ;
             }
+
             for (int i = 0; i < count; i++) {
                 int next = (i + 1) % count;
                 WallSegment segment = new WallSegment(points[i][0], points[i][1],
                         points[next][0], points[next][1]);
                 float length = (float)Math.hypot(segment.x2 - segment.x1, segment.y2 - segment.y1);
+                // Ignore short polygon edges: they are usually wall thickness/end caps, not room walls.
+                if (length < 0.45f) continue;
                 if (!wallAngleSet && length >= 0.8f) {
                     mapWallAngle = (float)Math.atan2(segment.y2 - segment.y1, segment.x2 - segment.x1);
                     wallAngleSet = true;
                 }
-                segment = normalizeWallAngle(segment);
-                addOrRefineWall(segment);
+                if (wallAngleSet) addOrRefineGridWall(segment);
             }
         }
-        while (wallCache.size() > 3000) {
+
+        while (wallCache.size() > 1000) {
             String first = wallCache.keySet().iterator().next();
             wallCache.remove(first);
         }
-        wallSegments.set(new ArrayList<>(wallCache.values()));
-        mergedWalls.set(mergeWallSegments(wallSegments.get()));
+        List<WallSegment> current = new ArrayList<>(wallCache.values());
+        wallSegments.set(current);
+        List<MergedWall> display = new ArrayList<>();
+        for (WallSegment wall : current) {
+            display.add(new MergedWall(wall.x1, wall.y1, wall.x2, wall.y2, wall.support));
+        }
+        mergedWalls.set(display);
         mapView.postInvalidate();
     }
 
@@ -641,179 +648,76 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         }
     }
 
-    // Merge nearly collinear ARCore plane edges into longer straight wall runs.
-    private List<MergedWall> mergeWallSegments(List<WallSegment> input) {
-        class Line {
-            double angle, nx, ny, offset;
-            double min, max;
-            int count;
-        }
-        List<Line> groups = new ArrayList<>();
-        for (WallSegment s : input) {
-            double dx=s.x2-s.x1, dy=s.y2-s.y1;
-            double length=Math.hypot(dx,dy);
-            if (length < 0.12) continue;
-            double angle=Math.atan2(dy,dx);
-            while (angle < 0) angle += Math.PI;
-            while (angle >= Math.PI) angle -= Math.PI;
-            double ux=Math.cos(angle), uy=Math.sin(angle);
-            double nx=-uy, ny=ux;
-            double offset=(s.x1*nx+s.y1*ny + s.x2*nx+s.y2*ny)*0.5;
-            double p1=s.x1*ux+s.y1*uy, p2=s.x2*ux+s.y2*uy;
-            double lo=Math.min(p1,p2), hi=Math.max(p1,p2);
-            Line best=null;
-            for (Line g:groups) {
-                double da=Math.abs(angle-g.angle);
-                da=Math.min(da,Math.PI-da);
-                if (da > Math.toRadians(8)) continue;
-                double midAngle=(angle+g.angle)*0.5;
-                double gx=Math.cos(midAngle), gy=Math.sin(midAngle);
-                double gnx=-gy, gny=gx;
-                double off=(s.x1*gnx+s.y1*gny+s.x2*gnx+s.y2*gny)*0.5;
-                if (Math.abs(off-g.offset) <= 0.18) { best=g; break; }
-            }
-            if (best==null) {
-                best=new Line();
-                best.angle=angle; best.nx=nx; best.ny=ny; best.offset=offset;
-                best.min=lo; best.max=hi; best.count=1;
-                groups.add(best);
-            } else {
-                best.min=Math.min(best.min,lo);
-                best.max=Math.max(best.max,hi);
-                best.count++;
-                best.angle=(best.angle*(best.count-1)+angle)/best.count;
-                best.offset=(best.offset*(best.count-1)+offset)/best.count;
-            }
-        }
-
-        List<MergedWall> result=new ArrayList<>();
-        for (Line g:groups) {
-            double ux=Math.cos(g.angle), uy=Math.sin(g.angle);
-            double nx=-uy, ny=ux;
-            double cx=nx*g.offset, cy=ny*g.offset;
-            result.add(new MergedWall(
-                    (float)(cx+ux*g.min),(float)(cy+uy*g.min),
-                    (float)(cx+ux*g.max),(float)(cy+uy*g.max),g.count));
-        }
-        // Merge touching/overlapping runs on the same line, allowing small gaps from tracking.
-        boolean changed=true;
-        while(changed) {
-            changed=false;
-            outer: for(int i=0;i<result.size();i++) for(int j=i+1;j<result.size();j++) {
-                MergedWall a=result.get(i), b=result.get(j);
-                double adx=a.x2-a.x1, ady=a.y2-a.y1, al=Math.hypot(adx,ady);
-                double bdx=b.x2-b.x1, bdy=b.y2-b.y1, bl=Math.hypot(bdx,bdy);
-                if(al<0.01||bl<0.01) continue;
-                double cross=Math.abs((adx*bdy-ady*bdx)/(al*bl));
-                if(cross>Math.sin(Math.toRadians(8))) continue;
-                double nx=-ady/al, ny=adx/al;
-                double distance=Math.abs((b.x1-a.x1)*nx+(b.y1-a.y1)*ny);
-                if(distance>0.18) continue;
-                double ux=adx/al, uy=ady/al;
-                double a0=a.x1*ux+a.y1*uy, a1=a.x2*ux+a.y2*uy;
-                double b0=b.x1*ux+b.y1*uy, b1=b.x2*ux+b.y2*uy;
-                double alo=Math.min(a0,a1), ahi=Math.max(a0,a1);
-                double blo=Math.min(b0,b1), bhi=Math.max(b0,b1);
-                if(blo>ahi+0.35||alo>bhi+0.35) continue;
-                double lo=Math.min(alo,blo), hi=Math.max(ahi,bhi);
-                double offA=(a.x1*nx+a.y1*ny+a.x2*nx+a.y2*ny)*0.5;
-                double offB=(b.x1*nx+b.y1*ny+b.x2*nx+b.y2*ny)*0.5;
-                double off=(offA+offB)*0.5;
-                result.set(i,new MergedWall((float)(ux*lo+nx*off),(float)(uy*lo+ny*off),
-                        (float)(ux*hi+nx*off),(float)(uy*hi+ny*off),a.support+b.support));
-                result.remove(j);
-                changed=true;
-                break outer;
-            }
-        }
-        return result;
-    }
-
-    // Small angular deviations from the room's dominant axes are AR measurement noise.
-    // Keep genuine diagonal walls, but snap near-orthogonal walls to the first stable axis.
-    private WallSegment normalizeWallAngle(WallSegment s) {
-        if (!wallAngleSet) return s;
-        double dx = s.x2 - s.x1, dy = s.y2 - s.y1;
+    // Every detected edge is projected onto one of two perpendicular room axes.
+    // The first stable long edge defines the grid; all later walls are exactly 0/90 degrees.
+    private void addOrRefineGridWall(WallSegment incoming) {
+        double base = mapWallAngle;
+        double dx = incoming.x2 - incoming.x1;
+        double dy = incoming.y2 - incoming.y1;
         double length = Math.hypot(dx, dy);
-        if (length < 0.12) return s;
-        double angle = Math.atan2(dy, dx);
-        double relative = angle - mapWallAngle;
-        double quarter = Math.PI / 2.0;
-        double nearest = Math.rint(relative / quarter) * quarter + mapWallAngle;
-        double error = Math.atan2(Math.sin(angle - nearest), Math.cos(angle - nearest));
-        if (Math.abs(error) > Math.toRadians(7)) return s;
-        double ux = Math.cos(nearest), uy = Math.sin(nearest);
-        double nx = -uy, ny = ux;
-        double offset = (s.x1 * nx + s.y1 * ny + s.x2 * nx + s.y2 * ny) * 0.5;
-        double p1 = s.x1 * ux + s.y1 * uy, p2 = s.x2 * ux + s.y2 * uy;
-        return new WallSegment((float)(ux * Math.min(p1,p2) + nx * offset),
-                (float)(uy * Math.min(p1,p2) + ny * offset),
-                (float)(ux * Math.max(p1,p2) + nx * offset),
-                (float)(uy * Math.max(p1,p2) + ny * offset));
-    }
+        if (length < 0.45) return;
 
-    // Repeated passes refine an existing wall instead of accumulating parallel copies.
-    private void addOrRefineWall(WallSegment incoming) {
-        double dx = incoming.x2 - incoming.x1, dy = incoming.y2 - incoming.y1;
-        double length = Math.hypot(dx, dy);
-        if (length < 0.12) return;
-        double angle = Math.atan2(dy, dx);
+        double relative = Math.atan2(dy, dx) - base;
+        int axis = Math.abs(Math.cos(relative)) >= Math.abs(Math.sin(relative)) ? 0 : 1;
+        double angle = base + (axis == 0 ? 0.0 : Math.PI / 2.0);
         double ux = Math.cos(angle), uy = Math.sin(angle);
         double nx = -uy, ny = ux;
         double offset = (incoming.x1 * nx + incoming.y1 * ny
                 + incoming.x2 * nx + incoming.y2 * ny) * 0.5;
-        double lo = Math.min(incoming.x1 * ux + incoming.y1 * uy,
-                incoming.x2 * ux + incoming.y2 * uy);
-        double hi = Math.max(incoming.x1 * ux + incoming.y1 * uy,
-                incoming.x2 * ux + incoming.y2 * uy);
+        double p1 = incoming.x1 * ux + incoming.y1 * uy;
+        double p2 = incoming.x2 * ux + incoming.y2 * uy;
+        double lo = Math.min(p1, p2), hi = Math.max(p1, p2);
+
         String matchKey = null;
         WallSegment match = null;
+        double bestScore = Double.MAX_VALUE;
         for (Map.Entry<String, WallSegment> entry : wallCache.entrySet()) {
             WallSegment old = entry.getValue();
-            double odx = old.x2 - old.x1, ody = old.y2 - old.y1;
-            double oldLength = Math.hypot(odx, ody);
-            if (oldLength < 0.12) continue;
-            double oldAngle = Math.atan2(ody, odx);
-            double angleError = Math.abs(Math.atan2(Math.sin(angle - oldAngle),
-                    Math.cos(angle - oldAngle)));
-            angleError = Math.min(angleError, Math.abs(Math.PI - angleError));
-            if (angleError > Math.toRadians(10)) continue;
-            double oux = odx / oldLength, ouy = ody / oldLength;
-            double onx = -ouy, ony = oux;
-            double oldOffset = (old.x1 * onx + old.y1 * ony
-                    + old.x2 * onx + old.y2 * ony) * 0.5;
-            if (Math.abs(offset - oldOffset) > 0.28) continue;
-            double oldLo = Math.min(old.x1 * ux + old.y1 * uy, old.x2 * ux + old.y2 * uy);
-            double oldHi = Math.max(old.x1 * ux + old.y1 * uy, old.x2 * ux + old.y2 * uy);
-            if (lo > oldHi + 0.65 || oldLo > hi + 0.65) continue;
-            matchKey = entry.getKey();
-            match = old;
-            break;
+            if (old.axis != axis) continue;
+            double oldOffset = (old.x1 * nx + old.y1 * ny
+                    + old.x2 * nx + old.y2 * ny) * 0.5;
+            double offsetError = Math.abs(offset - oldOffset);
+            if (offsetError > 0.75) continue;
+
+            double oldP1 = old.x1 * ux + old.y1 * uy;
+            double oldP2 = old.x2 * ux + old.y2 * uy;
+            double oldLo = Math.min(oldP1, oldP2), oldHi = Math.max(oldP1, oldP2);
+            double gap = Math.max(0.0, Math.max(oldLo - hi, lo - oldHi));
+            if (gap > 1.0) continue;
+
+            // Prefer the closest parallel line, while requiring spatially related segments.
+            double score = offsetError + gap * 0.25;
+            if (score < bestScore) {
+                bestScore = score;
+                matchKey = entry.getKey();
+                match = old;
+            }
         }
+
         if (match == null) {
-            wallCache.put("w" + System.nanoTime(), incoming);
+            WallSegment snapped = new WallSegment(
+                    (float)(ux * lo + nx * offset), (float)(uy * lo + ny * offset),
+                    (float)(ux * hi + nx * offset), (float)(uy * hi + ny * offset));
+            snapped.axis = axis;
+            wallCache.put("grid" + System.nanoTime(), snapped);
             return;
         }
-        double oldDx = match.x2 - match.x1, oldDy = match.y2 - match.y1;
-        double oldAngle = Math.atan2(oldDy, oldDx);
+
         double oldOffset = (match.x1 * nx + match.y1 * ny
                 + match.x2 * nx + match.y2 * ny) * 0.5;
-        double oldWeight = Math.min(8, match.support);
-        double newAngle = angle;
-        if (Math.cos(newAngle - oldAngle) < 0) newAngle += Math.PI;
-        double refinedAngle = oldAngle + (newAngle - oldAngle) / (oldWeight + 1.0);
-        double refinedOffset = (oldOffset * oldWeight + offset) / (oldWeight + 1.0);
-        double rux = Math.cos(refinedAngle), ruy = Math.sin(refinedAngle);
-        double rnx = -ruy, rny = rux;
-        double pOld1 = match.x1 * rux + match.y1 * ruy;
-        double pOld2 = match.x2 * rux + match.y2 * ruy;
-        double refinedLo = Math.min(Math.min(pOld1,pOld2), Math.min(lo,hi));
-        double refinedHi = Math.max(Math.max(pOld1,pOld2), Math.max(lo,hi));
+        double weight = Math.min(6, match.support);
+        double refinedOffset = (oldOffset * weight + offset) / (weight + 1.0);
+        double oldP1 = match.x1 * ux + match.y1 * uy;
+        double oldP2 = match.x2 * ux + match.y2 * uy;
+        double refinedLo = Math.min(Math.min(oldP1, oldP2), lo);
+        double refinedHi = Math.max(Math.max(oldP1, oldP2), hi);
+
         WallSegment refined = new WallSegment(
-                (float)(rux * refinedLo + rnx * refinedOffset),
-                (float)(ruy * refinedLo + rny * refinedOffset),
-                (float)(rux * refinedHi + rnx * refinedOffset),
-                (float)(ruy * refinedHi + rny * refinedOffset));
+                (float)(ux * refinedLo + nx * refinedOffset),
+                (float)(uy * refinedLo + ny * refinedOffset),
+                (float)(ux * refinedHi + nx * refinedOffset),
+                (float)(uy * refinedHi + ny * refinedOffset));
+        refined.axis = axis;
         refined.support = Math.min(100, match.support + 1);
         wallCache.put(matchKey, refined);
     }
@@ -866,6 +770,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private static class WallSegment {
         float x1, y1, x2, y2;
         int support = 1;
+        int axis = -1;
         WallSegment(float x1, float y1, float x2, float y2) {
             this.x1=x1; this.y1=y1; this.x2=x2; this.y2=y2;
         }
