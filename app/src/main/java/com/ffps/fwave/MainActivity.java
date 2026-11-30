@@ -238,7 +238,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         quadVertices = floatBuffer(new float[]{-1f,-1f, 1f,-1f, -1f,1f, 1f,1f});
         quadTexCoords = floatBuffer(new float[]{0f,1f, 1f,1f, 0f,0f, 1f,0f});
         String vertex = "attribute vec4 aPosition; attribute vec2 aTexCoord; varying vec2 vTexCoord; void main(){ gl_Position=aPosition; vTexCoord=aTexCoord; }";
-        String fragment = "#extension GL_OES_EGL_image_external : require\\nprecision mediump float; uniform samplerExternalOES sTexture; varying vec2 vTexCoord; void main(){ gl_FragColor=texture2D(sTexture,vTexCoord); }";
+        String fragment = "#extension GL_OES_EGL_image_external : require\nprecision mediump float; uniform samplerExternalOES sTexture; varying vec2 vTexCoord; void main(){ gl_FragColor=texture2D(sTexture,vTexCoord); }";
         int vs = compileShader(GLES20.GL_VERTEX_SHADER, vertex);
         int fs = compileShader(GLES20.GL_FRAGMENT_SHADER, fragment);
         cameraProgram = GLES20.glCreateProgram();
