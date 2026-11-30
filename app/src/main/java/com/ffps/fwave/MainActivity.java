@@ -160,7 +160,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         FrameLayout root = new FrameLayout(this);
         rootLayout = new LinearLayout(this);
         rootLayout.setOrientation(LinearLayout.VERTICAL);
-        rootLayout.setBackgroundColor(Color.rgb(12, 23, 29));
+        rootLayout.setBackgroundColor(Color.TRANSPARENT);
         mapView = new MapView(this);
         root.addView(mapView, new FrameLayout.LayoutParams(-1, -1));
 
@@ -268,6 +268,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             cameraFrame.setLayoutParams(lp);
         });
         applyTheme();
+        cameraFrame.bringToFront();
         setContentView(root);
     }
 
@@ -321,7 +322,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         poseInitialized = false; jumpPending = false; poseOffsetX = poseOffsetZ = 0;
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         startStopButton.setText("СТАРТ"); applyTheme();
-        statusText.setText("Готово к новому измерению");
+        logEvent("Готово к новому измерению");
         renderMapStats(); mapView.invalidate(); logEvent("Текущее измерение очищено");
     }
 
@@ -605,7 +606,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private void setAnchor() {
         PoseData pose = latestPose.get();
         if (pose == null || !pose.tracking) {
-            statusText.setText("Нет AR-трекинга. Медленно перемещайте телефон, чтобы ARCore увидел окружение.");
+            logEvent("Нет AR-трекинга: медленно перемещайте телефон, чтобы ARCore увидел окружение.");
             return;
         }
         if (passActive) { finishPass(); return; }
@@ -616,7 +617,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             firstAnchor = pose;
             float horizontalLength = (float)Math.hypot(pose.forwardX, pose.forwardZ);
             if (horizontalLength < 0.15f) {
-                statusText.setText("Направьте камеру примерно горизонтально и повторите установку точки.");
+                logEvent("Телефон наклонён: для начала измерения направьте камеру вертикально и повторите.");
                 firstAnchor = null;
                 return;
             }
@@ -631,7 +632,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         startStopButton.setText("СТОП");
         applyTheme();
         logEvent("Обход начат");
-        statusText.setText(passes.isEmpty() ? "Первый обход: двигайтесь медленно." : "Новый обход: измерения будут совмещены по стартовой точке.");
+        logEvent(passes.isEmpty() ? "Первый обход начат" : "Повторный обход начат: совмещение по стартовой точке");
         renderMapStats();
     }
 
@@ -660,7 +661,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         startStopButton.setText("СТАРТ");
         applyTheme();
         logEvent("Обход завершён, точек: " + sampleCount);
-        statusText.setText("Обход сохранён. Можно начать следующий.");
+        logEvent("Обход сохранён. Можно начать следующий.");
         renderMapStats();
     }
 
@@ -1079,7 +1080,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         activityResumed = true;
         if (glView != null) glView.onResume();
         if (session == null && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startAr();
-        else if (session != null) try { session.resume(); } catch (CameraNotAvailableException e) { statusText.setText("Камера недоступна"); }
+        else if (session != null) try { session.resume(); } catch (CameraNotAvailableException e) { logEvent("Камера недоступна: " + e.getMessage()); }
         handler.removeCallbacks(sampler);
         handler.post(sampler);
     }
