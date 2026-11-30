@@ -631,13 +631,78 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             wallCache.remove(first);
         }
         List<WallSegment> current = new ArrayList<>(wallCache.values());
-        wallSegments.set(current);
         List<MergedWall> display = new ArrayList<>();
         for (WallSegment wall : current) {
             display.add(new MergedWall(wall.x1, wall.y1, wall.x2, wall.y2, wall.support));
         }
+        appendCornerExtensions(current, display);
+        wallSegments.set(current);
         mergedWalls.set(display);
         mapView.postInvalidate();
+    }
+
+    // Infer only short, well-supported joins between perpendicular wall endpoints.
+    // The room grid guarantees that the two candidate wall lines intersect at 90 degrees.
+    private void appendCornerExtensions(List<WallSegment> walls, List<MergedWall> display) {
+        final double maxExtension = 0.65;
+        final int originalCount = walls.size();
+        final double ux = Math.cos(mapWallAngle);
+        final double uy = Math.sin(mapWallAngle);
+        final double vx = -uy;
+        final double vy = ux;
+
+        for (int i = 0; i < originalCount; i++) {
+            WallSegment a = walls.get(i);
+            if (a.axis != 0 || a.support < 2) continue;
+
+            double offsetA = ((-uy) * a.x1 + ux * a.y1
+                    + (-uy) * a.x2 + ux * a.y2) * 0.5;
+            double a1 = a.x1 * ux + a.y1 * uy;
+            double a2 = a.x2 * ux + a.y2 * uy;
+            double aLo = Math.min(a1, a2), aHi = Math.max(a1, a2);
+
+            for (int j = 0; j < originalCount; j++) {
+                WallSegment b = walls.get(j);
+                if (b.axis != 1 || b.support < 2) continue;
+
+                double offsetB = ((-vx) * b.x1 + vy * b.y1
+                        + (-vx) * b.x2 + vy * b.y2) * 0.5;
+                double b1 = b.x1 * vx + b.y1 * vy;
+                double b2 = b.x2 * vx + b.y2 * vy;
+                double bLo = Math.min(b1, b2), bHi = Math.max(b1, b2);
+
+                // Intersection in the orthogonal grid coordinates.
+                double atA = -offsetB;
+                double atB = offsetA;
+                double distanceA = Math.min(Math.abs(atA - aLo), Math.abs(atA - aHi));
+                double distanceB = Math.min(Math.abs(atB - bLo), Math.abs(atB - bHi));
+                if (distanceA > maxExtension || distanceB > maxExtension) continue;
+
+                // Extend only from a nearby endpoint; never bridge a long missing wall.
+                if (atA < aLo - 0.05) {
+                    addCornerPiece(display, walls, aLo, atA, ux, uy, -uy, ux, offsetA);
+                } else if (atA > aHi + 0.05) {
+                    addCornerPiece(display, walls, aHi, atA, ux, uy, -uy, ux, offsetA);
+                }
+                if (atB < bLo - 0.05) {
+                    addCornerPiece(display, walls, bLo, atB, vx, vy, -vx, -vy, offsetB);
+                } else if (atB > bHi + 0.05) {
+                    addCornerPiece(display, walls, bHi, atB, vx, vy, -vx, -vy, offsetB);
+                }
+            }
+        }
+    }
+
+    private void addCornerPiece(List<MergedWall> display, List<WallSegment> walls,
+                                double from, double to, double ux, double uy,
+                                double nx, double ny, double offset) {
+        if (Math.abs(to - from) < 0.08) return;
+        float x1 = (float)(ux * from + nx * offset);
+        float y1 = (float)(uy * from + ny * offset);
+        float x2 = (float)(ux * to + nx * offset);
+        float y2 = (float)(uy * to + ny * offset);
+        display.add(new MergedWall(x1, y1, x2, y2, 0));
+        walls.add(new WallSegment(x1, y1, x2, y2));
     }
 
     private static class MergedWall {
