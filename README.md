@@ -30,3 +30,5 @@ Release builds are produced by GitHub Actions and signed with repository secrets
 `KEYSTORE_BASE64`, `KEY_ALIAS`, `KEYSTORE_PASSWORD`, `KEY_PASSWORD`.
 
 A commit on `main` containing `[release vX.Y.Z]` or a pushed tag `vX.Y.Z` creates a signed release APK named `fWave-X.Y.Z.apk`.
+
+Prototype build refreshed for release v0.0.1.
