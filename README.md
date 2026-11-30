@@ -1,4 +1,4 @@
-# fWave
+# <p align="center"><img src="art/icon.svg" alt="fWave"><br />fWave - сканер уровня сигнала</p>
 
 Android Wi-Fi signal mapping prototype.
 
