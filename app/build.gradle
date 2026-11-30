@@ -15,7 +15,7 @@ android {
         applicationId 'com.ffps.fwave'
         minSdk 31
         targetSdk 35
-        versionCode 16
+        versionCode 17
         versionName appVersion // Release version is supplied by the tagged CI commit
     }
 

@@ -25,6 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -166,40 +167,7 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                     }
                 )
             },
-            bottomBar = {
-                Surface(tonalElevation = 3.dp, color = MaterialTheme.colorScheme.surface) {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (state.selectedHistoryIndex >= 0) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                OutlinedButton(
-                                    onClick = { activity.saveHistoryToDownloadsFromCompose(state.selectedHistoryIndex) },
-                                    modifier = Modifier.weight(1f).height(48.dp)
-                                ) { Text("СОХРАНИТЬ") }
-                                Button(
-                                    onClick = { state.dialog = "history_delete" },
-                                    modifier = Modifier.weight(1f).height(48.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                                ) { Text("УДАЛИТЬ") }
-                            }
-                        } else {
-                            Button(
-                                onClick = { activity.onStartStopFromCompose() },
-                                modifier = Modifier.width(150.dp).height(48.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (state.running) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                                ),
-                                shape = RoundedCornerShape(24.dp)
-                            ) {
-                                Text(if (state.running) "СТОП" else "СТАРТ", fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-            }
+            bottomBar = {}
         ) { innerPadding ->
             BoxWithConstraints(
                 modifier = Modifier.fillMaxSize().padding(innerPadding)
@@ -208,6 +176,35 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                     factory = { activity.mapViewForCompose() },
                     modifier = Modifier.fillMaxSize()
                 )
+                if (state.selectedHistoryIndex >= 0) {
+                    Row(
+                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp).zIndex(2f),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { activity.saveHistoryToDownloadsFromCompose(state.selectedHistoryIndex) },
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) { Text("СОХРАНИТЬ") }
+                        Button(
+                            onClick = { state.dialog = "history_delete" },
+                            modifier = Modifier.weight(1f).height(48.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                        ) { Text("УДАЛИТЬ") }
+                    }
+                } else {
+                    Button(
+                        onClick = { activity.onStartStopFromCompose() },
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp)
+                            .width(180.dp).height(52.dp).zIndex(2f),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (state.running) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                        ),
+                        shape = RoundedCornerShape(26.dp)
+                    ) {
+                        Text(if (state.running) "СТОП" else "СТАРТ", fontWeight = FontWeight.Bold)
+                    }
+                }
                 if (state.selectedHistoryIndex < 0) Card(
                     modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
                     colors = CardDefaults.cardColors(containerColor = Color(0xCC203038)),
@@ -274,7 +271,10 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                 properties = DialogProperties(usePlatformDefaultWidth = false)
             ) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(24.dp)) {
+                    Column(
+                    Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                        .verticalScroll(rememberScrollState()).padding(24.dp)
+                ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("О программе", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
                             TextButton(onClick = { state.dialog = "" }) { Text("Закрыть") }
@@ -295,10 +295,38 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                         }
                         Spacer(Modifier.height(24.dp))
                         HorizontalDivider()
+                        Spacer(Modifier.height(18.dp))
+                        Text("Проект на GitHub", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         TextButton(onClick = { activity.openProjectFromCompose() }) {
-                            Text("Проект на GitHub: github.com/ffps/fwave")
+                            Text("github.com/ffps/fwave")
                         }
-                        TextButton(onClick = { state.dialog = "log" }) { Text("Журнал диагностики") }
+                        HorizontalDivider(Modifier.padding(vertical = 12.dp))
+                        Text("Журнал диагностики", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().height(220.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            SelectionContainer {
+                                Text(
+                                    state.logText,
+                                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
+                                    fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            OutlinedButton(onClick = { activity.copyLogFromCompose() }, modifier = Modifier.weight(1f)) {
+                                Text("Копировать")
+                            }
+                            OutlinedButton(onClick = { activity.clearLogFromCompose() }, modifier = Modifier.weight(1f)) {
+                                Text("Очистить")
+                            }
+                        }
                         Spacer(Modifier.height(16.dp))
                         if (state.updateMessage.isNotBlank()) Text(state.updateMessage)
                         Button(
@@ -308,22 +336,7 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                     }
                 }
             }
-            "log" -> AlertDialog(
-                onDismissRequest = { state.dialog = "about" },
-                title = { Text("Журнал диагностики") },
-                text = {
-                    SelectionContainer {
-                        Text(
-                            state.logText,
-                            modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
-                            fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                },
-                confirmButton = { TextButton(onClick = { activity.clearLogFromCompose() }) { Text("Очистить") } },
-                dismissButton = { TextButton(onClick = { state.dialog = "about" }) { Text("Назад") } },
-            )
+            "log" -> Unit
             "history" -> AlertDialog(
                 onDismissRequest = { state.dialog = "" },
                 title = { Text("История измерений") },
