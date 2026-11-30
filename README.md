@@ -46,3 +46,10 @@ Prototype build refreshed for release v0.0.1.
 
 ## 0.1.1
 - Refined map overlay layout, compact START/STOP button, lower-right camera preview and centered start instructions.
+
+
+## 0.1.2
+
+- Исправлено расположение и перетаскивание окна камеры, RSSI и системные отступы.
+- Обновлены подсказки, меню, системная светлая/тёмная тема и диалоги.
+- Улучшено отображение журнала диагностики.
