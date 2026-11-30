@@ -238,6 +238,15 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         logEvent("Журнал очищен");
     }
 
+    public void copyLogFromCompose() {
+        android.content.ClipboardManager clipboard =
+                (android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+        if (clipboard != null) {
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("fWave diagnostics", diagnosticLog.toString()));
+            Toast.makeText(this, "Журнал скопирован", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     public int historyCountForCompose() { return history.size(); }
     public String historyLabelForCompose(int index) {
         if (index < 0 || index >= history.size()) return "";
@@ -491,6 +500,9 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         PoseData pose = latestPose.get();
         if (pose == null || !pose.tracking) {
             logEvent("Нет AR-трекинга: медленно перемещайте телефон, чтобы ARCore увидел окружение.");
+            runOnUiThread(() -> Toast.makeText(this,
+                    "AR-трекинг ещё не готов. Медленно перемещайте телефон и повторите.",
+                    Toast.LENGTH_LONG).show());
             return;
         }
         if (passActive) { finishPass(); return; }
