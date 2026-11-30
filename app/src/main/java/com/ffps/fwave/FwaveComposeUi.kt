@@ -25,6 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -233,13 +234,19 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                 val density = androidx.compose.ui.platform.LocalDensity.current
                 val maxWidthPx = with(density) { maxWidth.toPx() }
                 val maxHeightPx = with(density) { maxHeight.toPx() }
-                if (state.running && state.selectedHistoryIndex < 0) AndroidView(
+                // Keep GLSurfaceView attached even while its preview is hidden.
+                // ARCore produces tracking poses only while the GL renderer is drawing frames.
+                AndroidView(
                     factory = { activity.cameraViewForCompose() },
                     modifier = Modifier.align(Alignment.BottomEnd)
                         .offset { IntOffset(cameraOffsetX.roundToInt(), cameraOffsetY.roundToInt()) }
-                        .padding(12.dp).size(124.dp, 176.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .border(1.dp, Color(0xFFD5E1E5), RoundedCornerShape(12.dp))
+                        .padding(12.dp)
+                        .size(if (state.running && state.selectedHistoryIndex < 0) 124.dp else 1.dp,
+                            if (state.running && state.selectedHistoryIndex < 0) 176.dp else 1.dp)
+                        .then(if (state.running && state.selectedHistoryIndex < 0) {
+                            Modifier.clip(RoundedCornerShape(12.dp))
+                                .border(1.dp, Color(0xFFD5E1E5), RoundedCornerShape(12.dp))
+                        } else Modifier.alpha(0f))
                         .pointerInput(maxWidthPx, maxHeightPx) {
                             detectDragGestures { change, drag ->
                                 change.consume()
@@ -296,14 +303,10 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                         Spacer(Modifier.height(24.dp))
                         HorizontalDivider()
                         Spacer(Modifier.height(18.dp))
-                        Text("Проект на GitHub", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        TextButton(onClick = { activity.openProjectFromCompose() }) {
-                            Text("github.com/ffps/fwave")
-                        }
-                        HorizontalDivider(Modifier.padding(vertical = 12.dp))
                         Text("Журнал диагностики", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(8.dp))
                         Surface(
-                            modifier = Modifier.fillMaxWidth().height(220.dp),
+                            modifier = Modifier.fillMaxWidth().height(190.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             shape = RoundedCornerShape(12.dp)
                         ) {
@@ -316,6 +319,7 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                                 )
                             }
                         }
+                        Spacer(Modifier.height(8.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -333,6 +337,13 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                             enabled = !state.updateChecking,
                             onClick = { activity.checkForUpdateFromCompose() }
                         ) { Text(if (state.updateChecking) "Проверка…" else "Проверить обновление") }
+                        Spacer(Modifier.height(24.dp))
+                        HorizontalDivider()
+                        Spacer(Modifier.height(12.dp))
+                        Text("Проект на GitHub", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        TextButton(onClick = { activity.openProjectFromCompose() }) {
+                            Text("github.com/ffps/fwave")
+                        }
                     }
                 }
             }
@@ -392,8 +403,6 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
 
 @Composable
 private fun SettingsDialog(activity: MainActivity, state: FwaveUiState) {
-    var extension by remember { mutableFloatStateOf(state.cornerExtension) }
-    var dynamicColors by remember { mutableStateOf(state.wallpaperColors) }
     Dialog(
         onDismissRequest = { state.dialog = "" },
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -405,10 +414,14 @@ private fun SettingsDialog(activity: MainActivity, state: FwaveUiState) {
                     TextButton(onClick = { state.dialog = "" }) { Text("Закрыть") }
                 }
                 Spacer(Modifier.height(28.dp))
-                Text("Длина достраивания угла: " + String.format(Locale.US, "%.1f м", extension))
+                Text("Длина достраивания угла: " + String.format(Locale.US, "%.1f м", state.cornerExtension))
                 Slider(
-                    value = extension,
-                    onValueChange = { extension = (it * 10f).roundToInt() / 10f },
+                    value = state.cornerExtension,
+                    onValueChange = {
+                        activity.saveSettingsFromCompose(
+                            (it * 10f).roundToInt() / 10f, state.wallpaperColors
+                        )
+                    },
                     valueRange = 0.5f..2.5f,
                     steps = 19
                 )
@@ -422,13 +435,14 @@ private fun SettingsDialog(activity: MainActivity, state: FwaveUiState) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Switch(checked = dynamicColors, onCheckedChange = { dynamicColors = it })
+                    Switch(
+                        checked = state.wallpaperColors,
+                        onCheckedChange = {
+                            activity.saveSettingsFromCompose(state.cornerExtension, it)
+                        }
+                    )
                 }
                 Spacer(Modifier.weight(1f))
-                Button(
-                    onClick = { activity.saveSettingsFromCompose(extension, dynamicColors); state.dialog = "" },
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("Сохранить") }
             }
         }
     }
