@@ -3,7 +3,7 @@ package com.ffps.fwave
 import android.os.Build
 import android.view.View
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.SelectionContainer
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
