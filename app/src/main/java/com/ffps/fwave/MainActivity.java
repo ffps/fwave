@@ -230,6 +230,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private void clearMeasurement() {
         if (passActive) finishPass();
         samples.clear(); passes.clear(); wallCache.clear();
+        lastRssi = Integer.MIN_VALUE;
         wallSegments.set(new ArrayList<>()); mergedWalls.set(new ArrayList<>());
         firstAnchor = null; passAnchor = null; passActive = false; sampleCount = 0;
         wallAngleSet = false; mapWallAngle = 0; mapReady = false;
@@ -475,7 +476,6 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         passActive = true;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         updateComposeState();
-        updateComposeState();
         logEvent("Обход начат");
         logEvent(passes.isEmpty() ? "Первый обход начат" : "Повторный обход начат: совмещение по стартовой точке");
         renderMapStats();
@@ -503,7 +503,6 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         passes.add(new Pass(sampleCount));
         saveHistoryEntry();
-        updateComposeState();
         updateComposeState();
         logEvent("Обход завершён, точек: " + sampleCount);
         logEvent("Обход сохранён. Можно начать следующий.");

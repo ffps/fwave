@@ -252,6 +252,7 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                 text = {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         TextButton(onClick = { activity.openProjectFromCompose() }) { Text("github.com/ffps/fwave") }
+                        TextButton(onClick = { state.dialog = "log" }) { Text("Журнал диагностики") }
                     }
                 },
                 confirmButton = {
@@ -259,12 +260,7 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                         Text(if (state.updateChecking) "Проверка…" else "Проверить обновление")
                     }
                 },
-                dismissButton = {
-                    Row {
-                        TextButton(onClick = { state.dialog = "log" }) { Text("Журнал") }
-                        TextButton(onClick = { state.dialog = "" }) { Text("Закрыть") }
-                    }
-                }
+                dismissButton = { TextButton(onClick = { state.dialog = "" }) { Text("Закрыть") } }
             )
             "log" -> AlertDialog(
                 onDismissRequest = { state.dialog = "about" },
@@ -281,7 +277,6 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                 },
                 confirmButton = { TextButton(onClick = { activity.clearLogFromCompose() }) { Text("Очистить") } },
                 dismissButton = { TextButton(onClick = { state.dialog = "about" }) { Text("Назад") } },
-                properties = DialogProperties(usePlatformDefaultWidth = false)
             )
             "history" -> AlertDialog(
                 onDismissRequest = { state.dialog = "" },
