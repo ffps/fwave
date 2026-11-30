@@ -151,8 +151,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             }
             session.configure(config);
             textureAssigned = false;
-            if (activityResumed) session.resume();
             glView.setVisibility(View.VISIBLE);
+            if (activityResumed) session.resume();
             statusText.setText("ARCore запущен. Наведите камеру на помещение.");
         } catch (Exception e) {
             statusText.setText("ARCore: " + e.getClass().getSimpleName());
@@ -305,7 +305,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         activityResumed = true;
         if (glView != null) glView.onResume();
         if (session == null && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startAr();
-        if (session != null) try { session.resume(); } catch (CameraNotAvailableException e) { statusText.setText("Камера недоступна"); }
+        else if (session != null) try { session.resume(); } catch (CameraNotAvailableException e) { statusText.setText("Камера недоступна"); }
         handler.removeCallbacks(sampler);
         handler.post(sampler);
     }
