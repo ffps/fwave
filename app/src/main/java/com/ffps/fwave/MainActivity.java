@@ -65,6 +65,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private TextView signalText, statusText, mapText;
     private Button anchorButton, finishButton;
     private MapView mapView;
+    private FrameLayout cameraFrame;
+    private float cameraDragX, cameraDragY;
     private int cameraTextureId;
     private boolean textureAssigned;
     private boolean activityResumed;
@@ -136,11 +138,36 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         glView.setEGLContextClientVersion(2);
         glView.setRenderer(this);
         glView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
+        cameraFrame = new FrameLayout(this);
         FrameLayout.LayoutParams cameraParams = new FrameLayout.LayoutParams(dp(124), dp(176), Gravity.TOP | Gravity.END);
         cameraParams.setMargins(0, dp(12), dp(12), 0);
-        glView.setZOrderOnTop(true);
-        glView.setElevation(dp(8));
-        root.addView(glView, cameraParams);
+        glView.setZOrderMediaOverlay(true);
+        glView.setCornerRadius(dp(12));
+        cameraFrame.addView(glView, new FrameLayout.LayoutParams(-1, -1));
+        cameraFrame.addView(new PreviewBorder(this), new FrameLayout.LayoutParams(-1, -1));
+        cameraFrame.setElevation(dp(8));
+        root.addView(cameraFrame, cameraParams);
+        glView.setOnTouchListener((view, event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    cameraDragX = event.getRawX();
+                    cameraDragY = event.getRawY();
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    float dx = event.getRawX() - cameraDragX;
+                    float dy = event.getRawY() - cameraDragY;
+                    FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) cameraFrame.getLayoutParams();
+                    lp.gravity = Gravity.TOP | Gravity.LEFT;
+                    lp.leftMargin = Math.max(0, Math.min(root.getWidth() - cameraFrame.getWidth(), lp.leftMargin + Math.round(dx)));
+                    lp.topMargin = Math.max(0, Math.min(root.getHeight() - cameraFrame.getHeight(), lp.topMargin + Math.round(dy)));
+                    cameraFrame.setLayoutParams(lp);
+                    cameraDragX = event.getRawX();
+                    cameraDragY = event.getRawY();
+                    return true;
+                default:
+                    return true;
+            }
+        });
 
         LinearLayout panel = new LinearLayout(this);
         panel.setPadding(dp(12), dp(8), dp(12), dp(10));
@@ -167,6 +194,19 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         FrameLayout.LayoutParams panelParams = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
         root.addView(panel, panelParams);
         setContentView(root);
+    }
+
+    private class PreviewBorder extends View {
+        private final Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
+        PreviewBorder(Context context) { super(context); setLayerType(View.LAYER_TYPE_SOFTWARE, null); }
+        @Override protected void onDraw(Canvas canvas) {
+            float inset = dp(1);
+            border.setStyle(Paint.Style.STROKE);
+            border.setStrokeWidth(dp(1));
+            border.setColor(0xffd5e1e5);
+            canvas.drawRoundRect(inset, inset, getWidth() - inset, getHeight() - inset,
+                    dp(12), dp(12), border);
+        }
     }
 
     private TextView text(String value, int size, int color) {
@@ -568,8 +608,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
                     mapWallAngle = (float)Math.atan2(segment.y2 - segment.y1, segment.x2 - segment.x1);
                     wallAngleSet = true;
                 }
-                String key = wallKey(segment);
-                if (!wallCache.containsKey(key)) wallCache.put(key, segment);
+                segment = normalizeWallAngle(segment);
+                addOrRefineWall(segment);
             }
         }
         while (wallCache.size() > 3000) {
@@ -677,14 +717,92 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         return result;
     }
 
-    private String wallKey(WallSegment s) {
-        int ax = Math.round(s.x1 * 5f), ay = Math.round(s.y1 * 5f);
-        int bx = Math.round(s.x2 * 5f), by = Math.round(s.y2 * 5f);
-        if (ax > bx || (ax == bx && ay > by)) {
-            int tx = ax; ax = bx; bx = tx;
-            int ty = ay; ay = by; by = ty;
+    // Small angular deviations from the room's dominant axes are AR measurement noise.
+    // Keep genuine diagonal walls, but snap near-orthogonal walls to the first stable axis.
+    private WallSegment normalizeWallAngle(WallSegment s) {
+        if (!wallAngleSet) return s;
+        double dx = s.x2 - s.x1, dy = s.y2 - s.y1;
+        double length = Math.hypot(dx, dy);
+        if (length < 0.12) return s;
+        double angle = Math.atan2(dy, dx);
+        double relative = angle - mapWallAngle;
+        double quarter = Math.PI / 2.0;
+        double nearest = Math.rint(relative / quarter) * quarter + mapWallAngle;
+        double error = Math.atan2(Math.sin(angle - nearest), Math.cos(angle - nearest));
+        if (Math.abs(error) > Math.toRadians(7)) return s;
+        double ux = Math.cos(nearest), uy = Math.sin(nearest);
+        double nx = -uy, ny = ux;
+        double offset = (s.x1 * nx + s.y1 * ny + s.x2 * nx + s.y2 * ny) * 0.5;
+        double p1 = s.x1 * ux + s.y1 * uy, p2 = s.x2 * ux + s.y2 * uy;
+        return new WallSegment((float)(ux * Math.min(p1,p2) + nx * offset),
+                (float)(uy * Math.min(p1,p2) + ny * offset),
+                (float)(ux * Math.max(p1,p2) + nx * offset),
+                (float)(uy * Math.max(p1,p2) + ny * offset));
+    }
+
+    // Repeated passes refine an existing wall instead of accumulating parallel copies.
+    private void addOrRefineWall(WallSegment incoming) {
+        double dx = incoming.x2 - incoming.x1, dy = incoming.y2 - incoming.y1;
+        double length = Math.hypot(dx, dy);
+        if (length < 0.12) return;
+        double angle = Math.atan2(dy, dx);
+        double ux = Math.cos(angle), uy = Math.sin(angle);
+        double nx = -uy, ny = ux;
+        double offset = (incoming.x1 * nx + incoming.y1 * ny
+                + incoming.x2 * nx + incoming.y2 * ny) * 0.5;
+        double lo = Math.min(incoming.x1 * ux + incoming.y1 * uy,
+                incoming.x2 * ux + incoming.y2 * uy);
+        double hi = Math.max(incoming.x1 * ux + incoming.y1 * uy,
+                incoming.x2 * ux + incoming.y2 * uy);
+        String matchKey = null;
+        WallSegment match = null;
+        for (Map.Entry<String, WallSegment> entry : wallCache.entrySet()) {
+            WallSegment old = entry.getValue();
+            double odx = old.x2 - old.x1, ody = old.y2 - old.y1;
+            double oldLength = Math.hypot(odx, ody);
+            if (oldLength < 0.12) continue;
+            double oldAngle = Math.atan2(ody, odx);
+            double angleError = Math.abs(Math.atan2(Math.sin(angle - oldAngle),
+                    Math.cos(angle - oldAngle)));
+            angleError = Math.min(angleError, Math.abs(Math.PI - angleError));
+            if (angleError > Math.toRadians(10)) continue;
+            double oux = odx / oldLength, ouy = ody / oldLength;
+            double onx = -ouy, ony = oux;
+            double oldOffset = (old.x1 * onx + old.y1 * ony
+                    + old.x2 * onx + old.y2 * ony) * 0.5;
+            if (Math.abs(offset - oldOffset) > 0.28) continue;
+            double oldLo = Math.min(old.x1 * ux + old.y1 * uy, old.x2 * ux + old.y2 * uy);
+            double oldHi = Math.max(old.x1 * ux + old.y1 * uy, old.x2 * ux + old.y2 * uy);
+            if (lo > oldHi + 0.65 || oldLo > hi + 0.65) continue;
+            matchKey = entry.getKey();
+            match = old;
+            break;
         }
-        return ax + ":" + ay + ":" + bx + ":" + by;
+        if (match == null) {
+            wallCache.put("w" + System.nanoTime(), incoming);
+            return;
+        }
+        double oldDx = match.x2 - match.x1, oldDy = match.y2 - match.y1;
+        double oldAngle = Math.atan2(oldDy, oldDx);
+        double oldOffset = (match.x1 * nx + match.y1 * ny
+                + match.x2 * nx + match.y2 * ny) * 0.5;
+        double oldWeight = Math.min(8, match.support);
+        double newAngle = angle;
+        if (Math.cos(newAngle - oldAngle) < 0) newAngle += Math.PI;
+        double refinedAngle = oldAngle + (newAngle - oldAngle) / (oldWeight + 1.0);
+        double refinedOffset = (oldOffset * oldWeight + offset) / (oldWeight + 1.0);
+        double rux = Math.cos(refinedAngle), ruy = Math.sin(refinedAngle);
+        double rnx = -ruy, rny = rux;
+        double pOld1 = match.x1 * rux + match.y1 * ruy;
+        double pOld2 = match.x2 * rux + match.y2 * ruy;
+        double refinedLo = Math.min(Math.min(pOld1,pOld2), Math.min(lo,hi));
+        double refinedHi = Math.max(Math.max(pOld1,pOld2), Math.max(lo,hi));
+        match.x1 = (float)(rux * refinedLo + rnx * refinedOffset);
+        match.y1 = (float)(ruy * refinedLo + rny * refinedOffset);
+        match.x2 = (float)(rux * refinedHi + rnx * refinedOffset);
+        match.y2 = (float)(ruy * refinedHi + rny * refinedOffset);
+        match.support = Math.min(100, match.support + 1);
+        wallCache.put(matchKey, match);
     }
 
     @Override protected void onResume() {
@@ -733,7 +851,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     }
     private static class Pass { final int count; Pass(int count) { this.count=count; } }
     private static class WallSegment {
-        final float x1, y1, x2, y2;
+        float x1, y1, x2, y2;
+        int support = 1;
         WallSegment(float x1, float y1, float x2, float y2) {
             this.x1=x1; this.y1=y1; this.x2=x2; this.y2=y2;
         }
