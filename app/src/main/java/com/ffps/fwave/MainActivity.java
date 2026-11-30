@@ -10,6 +10,10 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.wifi.WifiInfo;
 import android.opengl.GLSurfaceView;
+import android.opengl.GLES20;
+import android.opengl.GLES11Ext;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -43,6 +47,10 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private GLSurfaceView glView;
     private TextView signalText, statusText, mapText;
     private Button anchorButton, finishButton;
+    private MapView mapView;
+    private int cameraTextureId;
+    private boolean textureAssigned;
+    private boolean activityResumed;
     private Session session;
     private boolean installRequested;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -85,6 +93,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         glView.setRenderer(this);
         glView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
         root.addView(glView, new LinearLayout.LayoutParams(-1, 0, 1));
+        mapView = new MapView(this);
+        root.addView(mapView, new LinearLayout.LayoutParams(-1, dp(135)));
 
         LinearLayout panel = new LinearLayout(this);
         panel.setPadding(16, 12, 16, 14);
@@ -135,8 +145,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
                 config.setDepthMode(Config.DepthMode.AUTOMATIC);
             }
             session.configure(config);
-            glView.onResume();
-            session.resume();
+            textureAssigned = false;
+            if (activityResumed) session.resume();
             glView.setVisibility(View.VISIBLE);
             statusText.setText("ARCore запущен. Наведите камеру на помещение.");
         } catch (Exception e) {
@@ -156,7 +166,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             statusText.setText("Нет AR-трекинга. Медленно перемещайте телефон, чтобы ARCore увидел окружение.");
             return;
         }
-        if (passActive) finishPass();
+        if (passActive) { finishPass(); return; }
         passAnchor = pose;
         if (firstAnchor == null) {
             firstAnchor = pose;
@@ -193,6 +203,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         float x = dx * c - dz * s;
         float y = dx * s + dz * c;
         samples.add(new Sample(x, y, rssi, now));
+        mapView.postInvalidate();
         sampleCount++;
         runOnUiThread(() -> {
             signalText.setText(String.format(Locale.US, "Wi-Fi  %d dBm", rssi));
@@ -215,7 +226,16 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         mapText.setText(String.format(Locale.US, "Обходов: %d   Точек: %d", passes.size() + (passActive ? 1 : 0), sampleCount));
     }
 
-    @Override public void onSurfaceCreated(GL10 gl, EGLConfig config) { }
+    @Override public void onSurfaceCreated(GL10 gl, EGLConfig config) {
+        int[] ids = new int[1];
+        GLES20.glGenTextures(1, ids, 0);
+        cameraTextureId = ids[0];
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTextureId);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+    }
     @Override public void onSurfaceChanged(GL10 gl, int width, int height) { }
     @Override public void onDrawFrame(GL10 gl) {
         if (session == null) {
@@ -224,6 +244,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             return;
         }
         try {
+            if (!textureAssigned && cameraTextureId != 0) { session.setCameraTextureName(cameraTextureId); textureAssigned = true; }
             Frame frame = session.update();
             com.google.ar.core.Camera camera = frame.getCamera();
             boolean tracking = camera.getTrackingState() == TrackingState.TRACKING;
@@ -242,12 +263,17 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
 
     @Override protected void onResume() {
         super.onResume();
+        activityResumed = true;
         if (glView != null) glView.onResume();
+        if (session == null && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startAr();
         if (session != null) try { session.resume(); } catch (CameraNotAvailableException e) { statusText.setText("Камера недоступна"); }
+        handler.removeCallbacks(sampler);
+        handler.post(sampler);
     }
 
     @Override protected void onPause() {
         super.onPause();
+        activityResumed = false;
         handler.removeCallbacks(sampler);
         if (session != null) session.pause();
         if (glView != null) glView.onPause();
@@ -267,4 +293,32 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         Sample(float x, float y, int rssi, long time) { this.x=x; this.y=y; this.rssi=rssi; this.time=time; }
     }
     private static class Pass { final int count; Pass(int count) { this.count=count; } }
+
+    private int dp(int value) { return (int)(value * getResources().getDisplayMetrics().density + 0.5f); }
+
+    private class MapView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        MapView(Context context) { super(context); setBackgroundColor(0xff101f26); }
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float w=getWidth(), h=getHeight();
+            paint.setColor(0xff29414a); paint.setStrokeWidth(dp(1));
+            canvas.drawLine(w/2, dp(8), w/2, h-dp(8), paint);
+            canvas.drawLine(dp(8), h/2, w-dp(8), h/2, paint);
+            if (samples.isEmpty()) {
+                paint.setColor(0xffb8c8ce); paint.setTextSize(dp(12));
+                canvas.drawText("Точки Wi-Fi появятся после начала обхода", dp(12), h/2, paint);
+                return;
+            }
+            float minX=Float.MAX_VALUE,maxX=-Float.MAX_VALUE,minY=Float.MAX_VALUE,maxY=-Float.MAX_VALUE;
+            for (Sample p:samples) { minX=Math.min(minX,p.x); maxX=Math.max(maxX,p.x); minY=Math.min(minY,p.y); maxY=Math.max(maxY,p.y); }
+            float scale=Math.min((w-dp(30))/Math.max(1.5f,maxX-minX+0.5f),(h-dp(24))/Math.max(1.5f,maxY-minY+0.5f));
+            for (Sample p:samples) {
+                float x=w/2+(p.x-(minX+maxX)/2)*scale;
+                float y=h/2+(p.y-(minY+maxY)/2)*scale;
+                paint.setColor(p.rssi>=-55?0xff21c77a:p.rssi>=-67?0xffffc247:0xfff05b55);
+                canvas.drawCircle(x,y,dp(3),paint);
+            }
+        }
+    }
 }
