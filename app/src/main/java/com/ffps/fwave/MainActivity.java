@@ -275,6 +275,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     private void clearMeasurement() {
         if (passActive) finishPass();
         samples.clear(); passes.clear(); wallCache.clear();
+        mapView.clearSelection();
         lastRssi = Integer.MIN_VALUE;
         wallSegments.set(new ArrayList<>()); mergedWalls.set(new ArrayList<>());
         firstAnchor = null; passActive = false; sampleCount = 0;
@@ -1177,6 +1178,11 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             selectedSampleIndex = -1;
             userZoom = 1f;
             panX = panY = 0f;
+            invalidate();
+        }
+
+        void clearSelection() {
+            selectedSampleIndex = -1;
             invalidate();
         }
 
