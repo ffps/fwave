@@ -22,6 +22,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -30,6 +31,7 @@ import com.google.ar.core.ArCoreApk;
 import com.google.ar.core.Config;
 import com.google.ar.core.Coordinates2d;
 import com.google.ar.core.Frame;
+import com.google.ar.core.Plane;
 import com.google.ar.core.Session;
 import com.google.ar.core.TrackingState;
 import com.google.ar.core.exceptions.CameraNotAvailableException;
@@ -76,6 +78,15 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private int sampleCount;
     private int lastRssi = Integer.MIN_VALUE;
     private long lastSampleAt;
+    private volatile boolean mapReady;
+    private final AtomicReference<List<WallSegment>> wallSegments = new AtomicReference<>(new ArrayList<>());
+    private long lastPlaneUpdateNs;
+    // ARCore pose discontinuity guard. Coordinates are corrected before reaching the sampler.
+    private boolean poseInitialized, jumpPending;
+    private float rawPoseX, rawPoseZ, stablePoseX, stablePoseZ, poseOffsetX, poseOffsetZ;
+    private float jumpOriginX, jumpOriginZ, jumpLastX, jumpLastZ;
+    private int jumpFrames;
+    private long rawPoseTimestampNs;
 
     private final Runnable sampler = new Runnable() {
         @Override public void run() {
@@ -198,8 +209,10 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             mapForwardZ = pose.forwardZ / horizontalLength;
             mapRightX = -mapForwardZ;
             mapRightZ = mapForwardX;
+            mapReady = true;
         }
         passActive = true;
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         anchorButton.setText("Точка доступа установлена");
         finishButton.setEnabled(true);
         statusText.setText(passes.isEmpty() ? "Первый обход: двигайтесь медленно." : "Новый обход: измерения будут совмещены по стартовой точке.");
@@ -225,6 +238,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             mapView.postInvalidate();
         }
         passActive = false;
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         passes.add(new Pass(sampleCount));
         anchorButton.setText("Я возле точки доступа");
         finishButton.setEnabled(false);
@@ -327,7 +341,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             if (tracking) {
                 float[] t = camera.getPose().getTranslation();
                 float[] forward = camera.getPose().rotateVector(new float[]{0f, 0f, -1f});
-                latestPose.set(new PoseData(t[0], t[2], forward[0], forward[2], true));
+                updateStablePose(t[0], t[2], forward[0], forward[2], frame.getTimestamp());
+                updateWallPlanes(frame);
             } else {
                 latestPose.set(new PoseData(0, 0, 0, 0, false));
             }
@@ -346,6 +361,110 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             GLES20.glDisableVertexAttribArray(pos);
             GLES20.glDisableVertexAttribArray(uv);
         } catch (CameraNotAvailableException ignored) { }
+    }
+
+    // Reject isolated ARCore pose jumps. If a new coordinate origin persists for
+    // several frames, compensate its offset instead of poisoning the route.
+    private void updateStablePose(float x, float z, float forwardX, float forwardZ, long timestampNs) {
+        if (!poseInitialized) {
+            poseInitialized = true;
+            rawPoseX = stablePoseX = x;
+            rawPoseZ = stablePoseZ = z;
+            rawPoseTimestampNs = timestampNs;
+            latestPose.set(new PoseData(stablePoseX, stablePoseZ, forwardX, forwardZ, true));
+            return;
+        }
+
+        float dt = timestampNs > rawPoseTimestampNs
+                ? Math.min(0.5f, (timestampNs - rawPoseTimestampNs) / 1_000_000_000f)
+                : 1f / 30f;
+        float limit = Math.max(0.30f, 2.8f * dt + 0.10f);
+
+        if (jumpPending) {
+            float fromOrigin = (float)Math.hypot(x - jumpOriginX, z - jumpOriginZ);
+            float fromCandidate = (float)Math.hypot(x - jumpLastX, z - jumpLastZ);
+            if (fromOrigin <= limit * 0.75f) {
+                // A one-frame outlier returned to the old coordinate system.
+                jumpPending = false;
+                jumpFrames = 0;
+                rawPoseX = x;
+                rawPoseZ = z;
+                stablePoseX = x + poseOffsetX;
+                stablePoseZ = z + poseOffsetZ;
+            } else if (fromCandidate <= Math.max(0.22f, 2.8f * dt + 0.08f)) {
+                jumpLastX = x;
+                jumpLastZ = z;
+                jumpFrames++;
+                if (jumpFrames >= 3) {
+                    // Tracking recovered in a shifted world origin. Preserve route continuity.
+                    poseOffsetX = stablePoseX - x;
+                    poseOffsetZ = stablePoseZ - z;
+                    rawPoseX = x;
+                    rawPoseZ = z;
+                    jumpPending = false;
+                    jumpFrames = 0;
+                }
+            } else {
+                jumpLastX = x;
+                jumpLastZ = z;
+                jumpFrames = 1;
+            }
+        } else {
+            float movement = (float)Math.hypot(x - rawPoseX, z - rawPoseZ);
+            if (movement > limit) {
+                jumpPending = true;
+                jumpOriginX = rawPoseX;
+                jumpOriginZ = rawPoseZ;
+                jumpLastX = x;
+                jumpLastZ = z;
+                jumpFrames = 1;
+            } else {
+                rawPoseX = x;
+                rawPoseZ = z;
+                stablePoseX = x + poseOffsetX;
+                stablePoseZ = z + poseOffsetZ;
+            }
+        }
+        rawPoseTimestampNs = timestampNs;
+        latestPose.set(new PoseData(stablePoseX, stablePoseZ, forwardX, forwardZ, true));
+    }
+
+    private void updateWallPlanes(Frame frame) {
+        if (!mapReady || session == null) return;
+        long timestamp = frame.getTimestamp();
+        if (timestamp - lastPlaneUpdateNs < 250_000_000L) return;
+        lastPlaneUpdateNs = timestamp;
+
+        List<WallSegment> updated = new ArrayList<>();
+        for (Plane plane : session.getAllTrackables(Plane.class)) {
+            if (plane.getTrackingState() != TrackingState.TRACKING
+                    || plane.getType() != Plane.Type.VERTICAL
+                    || plane.getSubsumedBy() != null) continue;
+
+            FloatBuffer polygon = plane.getPolygon();
+            if (polygon == null) continue;
+            FloatBuffer vertices = polygon.duplicate();
+            int count = vertices.remaining() / 2;
+            if (count < 3) continue;
+
+            float[][] points = new float[count][2];
+            for (int i = 0; i < count; i++) {
+                float localX = vertices.get();
+                float localZ = vertices.get();
+                float[] world = plane.getCenterPose().transformPoint(new float[]{localX, 0f, localZ});
+                float dx = world[0] - firstAnchor.x;
+                float dz = world[2] - firstAnchor.z;
+                points[i][0] = dx * mapRightX + dz * mapRightZ;
+                points[i][1] = dx * mapForwardX + dz * mapForwardZ;
+            }
+            for (int i = 0; i < count; i++) {
+                int next = (i + 1) % count;
+                updated.add(new WallSegment(points[i][0], points[i][1],
+                        points[next][0], points[next][1]));
+            }
+        }
+        wallSegments.set(updated);
+        mapView.postInvalidate();
     }
 
     @Override protected void onResume() {
@@ -384,6 +503,12 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         }
     }
     private static class Pass { final int count; Pass(int count) { this.count=count; } }
+    private static class WallSegment {
+        final float x1, y1, x2, y2;
+        WallSegment(float x1, float y1, float x2, float y2) {
+            this.x1=x1; this.y1=y1; this.x2=x2; this.y2=y2;
+        }
+    }
 
     private int dp(int value) { return (int)(value * getResources().getDisplayMetrics().density + 0.5f); }
 
@@ -396,14 +521,28 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             paint.setColor(0xff29414a); paint.setStrokeWidth(dp(1));
             canvas.drawLine(w/2, dp(8), w/2, h-dp(8), paint);
             canvas.drawLine(dp(8), h/2, w-dp(8), h/2, paint);
-            if (samples.isEmpty()) {
+            List<WallSegment> walls = wallSegments.get();
+            if (samples.isEmpty() && walls.isEmpty()) {
                 paint.setColor(0xffb8c8ce); paint.setTextSize(dp(12));
                 canvas.drawText("Точки Wi-Fi появятся после начала обхода", dp(12), h/2, paint);
                 return;
             }
             float minX=Float.MAX_VALUE,maxX=-Float.MAX_VALUE,minY=Float.MAX_VALUE,maxY=-Float.MAX_VALUE;
             for (Sample p:samples) { minX=Math.min(minX,p.x); maxX=Math.max(maxX,p.x); minY=Math.min(minY,p.y); maxY=Math.max(maxY,p.y); }
+            for (WallSegment wall:walls) {
+                minX=Math.min(minX,Math.min(wall.x1,wall.x2)); maxX=Math.max(maxX,Math.max(wall.x1,wall.x2));
+                minY=Math.min(minY,Math.min(wall.y1,wall.y2)); maxY=Math.max(maxY,Math.max(wall.y1,wall.y2));
+            }
             float scale=Math.min((w-dp(30))/Math.max(1.5f,maxX-minX+0.5f),(h-dp(24))/Math.max(1.5f,maxY-minY+0.5f));
+            paint.setColor(0xff68838d);
+            paint.setStrokeWidth(dp(2));
+            for (WallSegment wall:walls) {
+                float x1=w/2+(wall.x1-(minX+maxX)/2)*scale;
+                float y1=h/2+(wall.y1-(minY+maxY)/2)*scale;
+                float x2=w/2+(wall.x2-(minX+maxX)/2)*scale;
+                float y2=h/2+(wall.y2-(minY+maxY)/2)*scale;
+                canvas.drawLine(x1, y1, x2, y2, paint);
+            }
             Sample previous = null;
             for (Sample p:samples) {
                 float x=w/2+(p.x-(minX+maxX)/2)*scale;
