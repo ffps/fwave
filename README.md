@@ -32,3 +32,8 @@ Release builds are produced by GitHub Actions and signed with repository secrets
 A commit on `main` containing `[release vX.Y.Z]` or a pushed tag `vX.Y.Z` creates a signed release APK named `fWave-X.Y.Z.apk`.
 
 Prototype build refreshed for release v0.0.1.
+
+## 0.0.2 test changes
+
+- ARCore display geometry is updated for the actual screen rotation and dimensions before each frame.
+- Each pass aligns its heading to the first pass and applies a linear loop-closure correction when the user finishes at the same physical starting point.
