@@ -43,3 +43,6 @@ Prototype build refreshed for release v0.0.1.
 - New measurement controls, saved history, JSON export, configurable wall corner completion, diagnostics and update check.
 
 - BuildConfig generation enabled for the in-app version display.
+
+## 0.1.1
+- Refined map overlay layout, compact START/STOP button, lower-right camera preview and centered start instructions.
