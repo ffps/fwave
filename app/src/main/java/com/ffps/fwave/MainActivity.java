@@ -101,9 +101,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     private int previewX, previewY, previewWidth, previewHeight;
     private int geometryWidth, geometryHeight;
     private String cameraDescription = "задняя камера";
-    private int passSampleStart;
-    private long passStartTime;
-    private Session session;
+     private Session session;
     private boolean installRequested;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final AtomicReference<PoseData> latestPose = new AtomicReference<>();
@@ -280,7 +278,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         samples.clear(); passes.clear(); wallCache.clear();
         lastRssi = Integer.MIN_VALUE;
         wallSegments.set(new ArrayList<>()); mergedWalls.set(new ArrayList<>());
-        firstAnchor = null; passAnchor = null; passActive = false; sampleCount = 0;
+        firstAnchor = null; passActive = false; sampleCount = 0;
         wallAngleSet = false; mapWallAngle = 0; mapReady = false;
         poseInitialized = false; jumpPending = false; poseOffsetX = poseOffsetZ = 0;
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -536,10 +534,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             return;
         }
         if (passActive) { finishPass(); return; }
-        passAnchor = pose;
-        passSampleStart = samples.size();
-        passStartTime = System.currentTimeMillis();
-        if (firstAnchor == null) {
+         if (firstAnchor == null) {
             firstAnchor = pose;
             float horizontalLength = (float)Math.hypot(pose.forwardX, pose.forwardZ);
             if (horizontalLength < 0.15f) {
