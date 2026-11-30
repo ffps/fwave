@@ -3,6 +3,7 @@ plugins { id 'com.android.application' }
 def appVersion = providers.gradleProperty("versionName").getOrElse("0.0.1")
 
 android {
+    buildFeatures { buildConfig true }
     namespace 'com.ffps.fwave'
     compileSdk 35
 
