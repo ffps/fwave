@@ -37,3 +37,7 @@ Prototype build refreshed for release v0.0.1.
 
 - ARCore display geometry is updated for the actual screen rotation and dimensions before each frame.
 - Each pass aligns its heading to the first pass and applies a linear loop-closure correction when the user finishes at the same physical starting point.
+
+
+## 0.1.0
+- New measurement controls, saved history, JSON export, configurable wall corner completion, diagnostics and update check.
