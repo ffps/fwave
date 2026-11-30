@@ -101,7 +101,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     private int previewX, previewY, previewWidth, previewHeight;
     private int geometryWidth, geometryHeight;
     private String cameraDescription = "задняя камера";
-     private Session session;
+    private Session session;
     private boolean installRequested;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final AtomicReference<PoseData> latestPose = new AtomicReference<>();
@@ -533,7 +533,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             return;
         }
         if (passActive) { finishPass(); return; }
-         if (firstAnchor == null) {
+        if (firstAnchor == null) {
             firstAnchor = pose;
             float horizontalLength = (float)Math.hypot(pose.forwardX, pose.forwardZ);
             if (horizontalLength < 0.15f) {
@@ -551,7 +551,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         updateComposeState();
         logEvent("Обход начат");
-        logEvent(passes.isEmpty() ? "Первый обход начат" : "Повторный обход начат: совмещение по стартовой точке");
+        logEvent(passes.isEmpty() ? "Первый обход начат" : "Повторный обход начат");
         renderMapStats();
     }
 
