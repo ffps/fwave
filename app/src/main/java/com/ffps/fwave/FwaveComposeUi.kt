@@ -2,7 +2,6 @@ package com.ffps.fwave
 
 import android.os.Build
 import android.view.View
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -16,6 +15,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -24,7 +24,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -114,10 +113,11 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                 TopAppBar(
                     title = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Image(
-                                painter = painterResource(id = R.mipmap.ic_launcher),
+                            Icon(
+                                Icons.Default.Wifi,
                                 contentDescription = "fWave",
-                                modifier = Modifier.size(34.dp)
+                                modifier = Modifier.size(34.dp),
+                                tint = MaterialTheme.colorScheme.primary
                             )
                             Spacer(Modifier.width(12.dp))
                             Text("fWave", fontWeight = FontWeight.SemiBold)
@@ -246,7 +246,7 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
             "about" -> AlertDialog(
                 onDismissRequest = { state.dialog = "" },
                 icon = {
-                    Image(painter = painterResource(R.mipmap.ic_launcher), contentDescription = null, modifier = Modifier.size(64.dp))
+                    Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.primary)
                 },
                 title = { Text("fWave " + activity.versionNameForCompose()) },
                 text = {
