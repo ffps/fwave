@@ -271,7 +271,10 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                 properties = DialogProperties(usePlatformDefaultWidth = false)
             ) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(24.dp)) {
+                    Column(
+                    Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                        .verticalScroll(rememberScrollState()).padding(24.dp)
+                ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("О программе", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
                             TextButton(onClick = { state.dialog = "" }) { Text("Закрыть") }
@@ -300,7 +303,7 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                         HorizontalDivider(Modifier.padding(vertical = 12.dp))
                         Text("Журнал диагностики", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Surface(
-                            modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 140.dp, max = 300.dp),
+                            modifier = Modifier.fillMaxWidth().height(220.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             shape = RoundedCornerShape(12.dp)
                         ) {
