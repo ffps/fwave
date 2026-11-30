@@ -41,3 +41,5 @@ Prototype build refreshed for release v0.0.1.
 
 ## 0.1.0
 - New measurement controls, saved history, JSON export, configurable wall corner completion, diagnostics and update check.
+
+- BuildConfig generation enabled for the in-app version display.
