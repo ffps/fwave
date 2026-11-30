@@ -108,7 +108,6 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     private final List<Sample> samples = new ArrayList<>();
     private final List<Pass> passes = new ArrayList<>();
     private PoseData firstAnchor;
-    private PoseData passAnchor;
     private float mapForwardX, mapForwardZ;
     private float mapRightX, mapRightZ;
     private boolean passActive;
