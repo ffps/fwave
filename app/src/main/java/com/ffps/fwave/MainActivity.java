@@ -28,6 +28,7 @@ import android.widget.TextView;
 
 import com.google.ar.core.ArCoreApk;
 import com.google.ar.core.Config;
+import com.google.ar.core.Coordinates2d;
 import com.google.ar.core.Frame;
 import com.google.ar.core.Session;
 import com.google.ar.core.TrackingState;
@@ -56,6 +57,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private boolean activityResumed;
     private int cameraProgram;
     private FloatBuffer quadVertices, quadTexCoords;
+    private final float[] ndcCoordinates = {-1f,-1f, 1f,-1f, -1f,1f, 1f,1f};
+    private final float[] transformedCoordinates = new float[8];
     private Session session;
     private boolean installRequested;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -200,7 +203,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         lastSampleAt = now;
         int rssi = readRssi();
         PoseData pose = latestPose.get();
-        if (rssi == Integer.MIN_VALUE || pose == null) return;
+        if (rssi == Integer.MIN_VALUE || pose == null || !pose.tracking) return;
         lastRssi = rssi;
         float dx = pose.x - passAnchor.x;
         float dz = pose.z - passAnchor.z;
@@ -274,6 +277,9 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             if (!textureAssigned && cameraTextureId != 0) { session.setCameraTextureName(cameraTextureId); textureAssigned = true; }
             Frame frame = session.update();
             com.google.ar.core.Camera camera = frame.getCamera();
+            frame.transformCoordinates2d(Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES, ndcCoordinates, Coordinates2d.TEXTURE_NORMALIZED, transformedCoordinates);
+            quadTexCoords.position(0);
+            quadTexCoords.put(transformedCoordinates).position(0);
             boolean tracking = camera.getTrackingState() == TrackingState.TRACKING;
             if (tracking) {
                 float[] t = camera.getPose().getTranslation();
