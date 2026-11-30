@@ -208,7 +208,7 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                     factory = { activity.mapViewForCompose() },
                     modifier = Modifier.fillMaxSize()
                 )
-                Card(
+                if (state.selectedHistoryIndex < 0) Card(
                     modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
                     colors = CardDefaults.cardColors(containerColor = Color(0xCC203038)),
                     shape = RoundedCornerShape(18.dp)
@@ -220,7 +220,7 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
-                if (state.running) Card(
+                if (state.running && state.selectedHistoryIndex < 0) Card(
                     modifier = Modifier.align(Alignment.BottomStart).padding(12.dp),
                     colors = CardDefaults.cardColors(containerColor = Color(0xCC203038)),
                     shape = RoundedCornerShape(18.dp)
@@ -236,7 +236,7 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                 val density = androidx.compose.ui.platform.LocalDensity.current
                 val maxWidthPx = with(density) { maxWidth.toPx() }
                 val maxHeightPx = with(density) { maxHeight.toPx() }
-                if (state.running) AndroidView(
+                if (state.running && state.selectedHistoryIndex < 0) AndroidView(
                     factory = { activity.cameraViewForCompose() },
                     modifier = Modifier.align(Alignment.BottomEnd)
                         .offset { IntOffset(cameraOffsetX.roundToInt(), cameraOffsetY.roundToInt()) }
@@ -349,7 +349,7 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
             "history_item" -> Unit
             "history_map" -> Unit
             "history_delete" -> AlertDialog(
-                onDismissRequest = { state.dialog = "history_item" },
+                onDismissRequest = { state.dialog = "history" },
                 title = { Text("Удалить измерение?") },
                 text = { Text("Запись будет удалена из истории.") },
                 confirmButton = {
