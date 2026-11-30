@@ -169,6 +169,41 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     }
 
     public View mapViewForCompose() { return mapView; }
+
+    public void showHistoryFromCompose(int index) {
+        if (index < 0 || index >= history.size()) return;
+        mapView.showHistory(history.get(index));
+        mapView.invalidate();
+    }
+
+    public void leaveHistoryFromCompose() {
+        mapView.clearHistory();
+        mapView.invalidate();
+    }
+
+    public void saveHistoryToDownloadsFromCompose(int index) {
+        if (index < 0 || index >= history.size()) return;
+        try {
+            JSONObject item = history.get(index);
+            String name = "fWave-" + item.optLong("id") + ".json";
+            android.content.ContentValues values = new android.content.ContentValues();
+            values.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
+            values.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "application/json");
+            values.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS);
+            android.net.Uri uri = getContentResolver().insert(
+                    android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) throw new java.io.IOException("Не удалось создать файл");
+            try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                if (out == null) throw new java.io.IOException("Не удалось открыть файл");
+                out.write(item.toString(2).getBytes("UTF-8"));
+            }
+            Toast.makeText(this, "Сохранено в Download/" + name, Toast.LENGTH_LONG).show();
+            logEvent("История экспортирована в Download/" + name);
+        } catch (Exception e) {
+            Toast.makeText(this, "Ошибка сохранения: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            logEvent("Ошибка экспорта истории: " + e);
+        }
+    }
     public View cameraViewForCompose() { return glView; }
     public String versionNameForCompose() { return BuildConfig.VERSION_NAME; }
 
@@ -224,6 +259,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     public void deleteHistoryFromCompose(int index) {
         if (index >= 0 && index < history.size()) {
             history.remove(index);
+            mapView.clearHistory();
             persistHistory();
             logEvent("Запись истории удалена");
         }
@@ -983,6 +1019,21 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         private float panX, panY;
         private float lastX, lastY;
         private boolean dragging;
+        private JSONObject historyItem;
+
+        void showHistory(JSONObject item) {
+            historyItem = item;
+            userZoom = 1f;
+            panX = panY = 0f;
+            invalidate();
+        }
+
+        void clearHistory() {
+            historyItem = null;
+            userZoom = 1f;
+            panX = panY = 0f;
+            invalidate();
+        }
 
         MapView(Context context) {
             super(context);
@@ -1021,15 +1072,39 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
             float w = getWidth(), h = getHeight();
-            List<WallSegment> walls = wallSegments.get();
-            boolean showHint = samples.isEmpty() && !passActive;
+            boolean historyMode = historyItem != null;
+            List<Sample> drawSamples = new ArrayList<>();
+            List<MergedWall> drawWalls = new ArrayList<>();
+            float drawAngle = mapWallAngle;
+            if (historyMode) {
+                JSONArray points = historyItem.optJSONArray("samples");
+                if (points != null) for (int i = 0; i < points.length(); i++) {
+                    JSONObject o = points.optJSONObject(i);
+                    if (o != null) drawSamples.add(new Sample(
+                            (float)o.optDouble("x"), (float)o.optDouble("y"),
+                            o.optInt("rssi"), o.optLong("time"), o.optInt("pass")));
+                }
+                JSONArray savedWalls = historyItem.optJSONArray("walls");
+                if (savedWalls != null) for (int i = 0; i < savedWalls.length(); i++) {
+                    JSONObject o = savedWalls.optJSONObject(i);
+                    if (o != null) drawWalls.add(new MergedWall(
+                            (float)o.optDouble("x1"), (float)o.optDouble("y1"),
+                            (float)o.optDouble("x2"), (float)o.optDouble("y2"),
+                            o.optInt("support")));
+                }
+                drawAngle = (float)historyItem.optDouble("wallAngle");
+            } else {
+                drawSamples.addAll(samples);
+                drawWalls.addAll(mergedWalls.get());
+            }
+            boolean showHint = !historyMode && samples.isEmpty() && !passActive;
 
             float minX = -5f, maxX = 5f, minY = -5f, maxY = 5f;
-            for (Sample p : samples) {
+            for (Sample p : drawSamples) {
                 minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
                 minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
             }
-            for (WallSegment wall : walls) {
+            for (MergedWall wall : drawWalls) {
                 minX = Math.min(minX, Math.min(wall.x1, wall.x2));
                 maxX = Math.max(maxX, Math.max(wall.x1, wall.x2));
                 minY = Math.min(minY, Math.min(wall.y1, wall.y2));
@@ -1044,25 +1119,26 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
 
             canvas.save();
             canvas.translate(w * 0.5f + panX, h * 0.5f + panY);
-            canvas.rotate((float)-Math.toDegrees(mapWallAngle));
+            canvas.rotate((float)-Math.toDegrees(drawAngle));
             canvas.scale(scale, scale);
             canvas.translate(-centerX, -centerY);
 
-            paint.setColor(0xff29414a);
-            paint.setStrokeWidth(dp(1) / scale);
-            canvas.drawLine(-100f, 0f, 100f, 0f, paint);
-            canvas.drawLine(0f, -100f, 0f, 100f, paint);
+            if (passActive && !historyMode) {
+                paint.setColor(0xff29414a);
+                paint.setStrokeWidth(dp(1) / scale);
+                canvas.drawLine(-100f, 0f, 100f, 0f, paint);
+                canvas.drawLine(0f, -100f, 0f, 100f, paint);
+            }
 
             paint.setStrokeCap(Paint.Cap.SQUARE);
-            List<MergedWall> solidWalls = mergedWalls.get();
-            for (MergedWall wall : solidWalls) {
+            for (MergedWall wall : drawWalls) {
                 paint.setColor(wall.support == 0 ? 0xffb8e6c4 : 0xff78939d);
                 paint.setStrokeWidth((wall.support >= 2 ? 0.18f : 0.12f));
                 canvas.drawLine(wall.x1, wall.y1, wall.x2, wall.y2, paint);
             }
 
             Sample previous = null;
-            for (Sample p : samples) {
+            for (Sample p : drawSamples) {
                 if (previous != null && previous.passIndex == p.passIndex) {
                     paint.setColor(0xff78939d);
                     paint.setStrokeWidth(dp(2) / scale);
@@ -1073,18 +1149,16 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 previous = p;
             }
 
-            paint.setColor(Color.WHITE);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(dp(2) / scale);
-            canvas.drawCircle(0f, 0f, dp(7) / scale, paint);
-            paint.setStyle(Paint.Style.FILL);
-            paint.setTextSize(dp(10) / scale);
-            canvas.drawText("AP", dp(9) / scale, -dp(7) / scale, paint);
+            if (passActive && !historyMode) {
+                paint.setColor(Color.WHITE);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(dp(2) / scale);
+                canvas.drawCircle(0f, 0f, dp(7) / scale, paint);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setTextSize(dp(10) / scale);
+                canvas.drawText("AP", dp(9) / scale, -dp(7) / scale, paint);
+            }
             canvas.restore();
-
-            paint.setColor(0xffb8c8ce);
-            paint.setTextSize(dp(10));
-            canvas.drawText(String.format(Locale.US, "Масштаб: %.1f× · жесты: перемещение / zoom", userZoom), dp(8), h - dp(8), paint);
             if (showHint) {
                 String[] lines = {"Нажмите СТАРТ.", "Телефон держите вертикально.", "Двигайтесь медленно."};
                 paint.setColor(0xbfe8f0f2);
