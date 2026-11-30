@@ -452,8 +452,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
                 float localX = vertices.get();
                 float localZ = vertices.get();
                 float[] world = plane.getCenterPose().transformPoint(new float[]{localX, 0f, localZ});
-                float dx = world[0] - firstAnchor.x;
-                float dz = world[2] - firstAnchor.z;
+                float dx = (world[0] + poseOffsetX) - firstAnchor.x;
+                float dz = (world[2] + poseOffsetZ) - firstAnchor.z;
                 points[i][0] = dx * mapRightX + dz * mapRightZ;
                 points[i][1] = dx * mapForwardX + dz * mapForwardZ;
             }
