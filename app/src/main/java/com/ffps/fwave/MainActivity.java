@@ -322,8 +322,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             boolean tracking = camera.getTrackingState() == TrackingState.TRACKING;
             if (tracking) {
                 float[] t = camera.getPose().getTranslation();
-                float[] forward = new float[3];
-                camera.getPose().rotateVector(new float[]{0f, 0f, -1f}, forward);
+                float[] forward = camera.getPose().rotateVector(new float[]{0f, 0f, -1f});
                 latestPose.set(new PoseData(t[0], t[2], forward[0], forward[2], true));
             } else {
                 latestPose.set(new PoseData(0, 0, 0, 0, false));
