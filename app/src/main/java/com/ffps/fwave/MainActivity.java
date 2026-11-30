@@ -14,6 +14,9 @@ import android.opengl.GLES20;
 import android.opengl.GLES11Ext;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -51,6 +54,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private int cameraTextureId;
     private boolean textureAssigned;
     private boolean activityResumed;
+    private int cameraProgram;
+    private FloatBuffer quadVertices, quadTexCoords;
     private Session session;
     private boolean installRequested;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -230,13 +235,35 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         int[] ids = new int[1];
         GLES20.glGenTextures(1, ids, 0);
         cameraTextureId = ids[0];
+        quadVertices = floatBuffer(new float[]{-1f,-1f, 1f,-1f, -1f,1f, 1f,1f});
+        quadTexCoords = floatBuffer(new float[]{0f,1f, 1f,1f, 0f,0f, 1f,0f});
+        String vertex = "attribute vec4 aPosition; attribute vec2 aTexCoord; varying vec2 vTexCoord; void main(){ gl_Position=aPosition; vTexCoord=aTexCoord; }";
+        String fragment = "#extension GL_OES_EGL_image_external : require\\nprecision mediump float; uniform samplerExternalOES sTexture; varying vec2 vTexCoord; void main(){ gl_FragColor=texture2D(sTexture,vTexCoord); }";
+        int vs = compileShader(GLES20.GL_VERTEX_SHADER, vertex);
+        int fs = compileShader(GLES20.GL_FRAGMENT_SHADER, fragment);
+        cameraProgram = GLES20.glCreateProgram();
+        GLES20.glAttachShader(cameraProgram, vs);
+        GLES20.glAttachShader(cameraProgram, fs);
+        GLES20.glLinkProgram(cameraProgram);
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTextureId);
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
     }
-    @Override public void onSurfaceChanged(GL10 gl, int width, int height) { }
+    @Override public void onSurfaceChanged(GL10 gl, int width, int height) { GLES20.glViewport(0, 0, width, height); }
+
+    private FloatBuffer floatBuffer(float[] values) {
+        FloatBuffer b=ByteBuffer.allocateDirect(values.length*4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+        b.put(values).position(0);
+        return b;
+    }
+    private int compileShader(int type, String source) {
+        int shader=GLES20.glCreateShader(type);
+        GLES20.glShaderSource(shader, source);
+        GLES20.glCompileShader(shader);
+        return shader;
+    }
     @Override public void onDrawFrame(GL10 gl) {
         if (session == null) {
             gl.glClearColor(0.03f, 0.08f, 0.1f, 1f);
@@ -256,8 +283,20 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             } else {
                 latestPose.set(new PoseData(0, 0, 0, false));
             }
-            gl.glClearColor(0.03f, 0.08f, 0.1f, 1f);
-            gl.glClear(GL10.GL_COLOR_BUFFER_BIT);
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+            GLES20.glUseProgram(cameraProgram);
+            int pos=GLES20.glGetAttribLocation(cameraProgram, "aPosition");
+            int uv=GLES20.glGetAttribLocation(cameraProgram, "aTexCoord");
+            GLES20.glEnableVertexAttribArray(pos);
+            GLES20.glVertexAttribPointer(pos, 2, GLES20.GL_FLOAT, false, 0, quadVertices);
+            GLES20.glEnableVertexAttribArray(uv);
+            GLES20.glVertexAttribPointer(uv, 2, GLES20.GL_FLOAT, false, 0, quadTexCoords);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTextureId);
+            GLES20.glUniform1i(GLES20.glGetUniformLocation(cameraProgram, "sTexture"), 0);
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+            GLES20.glDisableVertexAttribArray(pos);
+            GLES20.glDisableVertexAttribArray(uv);
         } catch (CameraNotAvailableException ignored) { }
     }
 
