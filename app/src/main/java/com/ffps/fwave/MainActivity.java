@@ -104,9 +104,13 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         glView.setEGLContextClientVersion(2);
         glView.setRenderer(this);
         glView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
-        root.addView(glView, new LinearLayout.LayoutParams(-1, 0, 1));
         mapView = new MapView(this);
-        root.addView(mapView, new LinearLayout.LayoutParams(-1, dp(135)));
+        root.addView(mapView, new LinearLayout.LayoutParams(-1, 0, 1));
+        TextView cameraLabel = text("КАМЕРА ARCORE", 11, 0xffb8c8ce);
+        cameraLabel.setPadding(dp(10), dp(3), dp(10), dp(3));
+        cameraLabel.setBackgroundColor(0xff182b33);
+        root.addView(cameraLabel, new LinearLayout.LayoutParams(-1, dp(22)));
+        root.addView(glView, new LinearLayout.LayoutParams(-1, dp(150)));
 
         LinearLayout panel = new LinearLayout(this);
         panel.setPadding(16, 12, 16, 14);
@@ -240,7 +244,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         float dz = pose.z - passAnchor.z;
         float x = dx * mapRightX + dz * mapRightZ;
         float y = dx * mapForwardX + dz * mapForwardZ;
-        samples.add(new Sample(x, y, rssi, now));
+        samples.add(new Sample(x, y, rssi, now, passes.size()));
         mapView.postInvalidate();
         sampleCount++;
         runOnUiThread(() -> {
@@ -374,8 +378,10 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         }
     }
     private static class Sample {
-        float x, y; final int rssi; final long time;
-        Sample(float x, float y, int rssi, long time) { this.x=x; this.y=y; this.rssi=rssi; this.time=time; }
+        float x, y; final int rssi; final long time; final int passIndex;
+        Sample(float x, float y, int rssi, long time, int passIndex) {
+            this.x=x; this.y=y; this.rssi=rssi; this.time=time; this.passIndex=passIndex;
+        }
     }
     private static class Pass { final int count; Pass(int count) { this.count=count; } }
 
@@ -398,12 +404,30 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             float minX=Float.MAX_VALUE,maxX=-Float.MAX_VALUE,minY=Float.MAX_VALUE,maxY=-Float.MAX_VALUE;
             for (Sample p:samples) { minX=Math.min(minX,p.x); maxX=Math.max(maxX,p.x); minY=Math.min(minY,p.y); maxY=Math.max(maxY,p.y); }
             float scale=Math.min((w-dp(30))/Math.max(1.5f,maxX-minX+0.5f),(h-dp(24))/Math.max(1.5f,maxY-minY+0.5f));
+            Sample previous = null;
             for (Sample p:samples) {
                 float x=w/2+(p.x-(minX+maxX)/2)*scale;
                 float y=h/2+(p.y-(minY+maxY)/2)*scale;
+                if (previous != null && previous.passIndex == p.passIndex) {
+                    float px=w/2+(previous.x-(minX+maxX)/2)*scale;
+                    float py=h/2+(previous.y-(minY+maxY)/2)*scale;
+                    paint.setColor(0xff78939d);
+                    paint.setStrokeWidth(dp(1.5f));
+                    canvas.drawLine(px, py, x, y, paint);
+                }
                 paint.setColor(p.rssi>=-55?0xff21c77a:p.rssi>=-67?0xffffc247:0xfff05b55);
                 canvas.drawCircle(x,y,dp(3),paint);
+                previous = p;
             }
+            float originX=w/2+(0f-(minX+maxX)/2)*scale;
+            float originY=h/2+(0f-(minY+maxY)/2)*scale;
+            paint.setColor(Color.WHITE);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(2));
+            canvas.drawCircle(originX, originY, dp(7), paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setTextSize(dp(10));
+            canvas.drawText("AP", originX+dp(9), originY-dp(7), paint);
         }
     }
 }
