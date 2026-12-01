@@ -216,18 +216,15 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                             fontWeight = FontWeight.Bold
                         )
                     }
-                    if (state.initialHintVisible && state.selectedHistoryIndex < 0) Surface(
-                        modifier = Modifier.align(Alignment.BottomCenter).padding(start = 92.dp, end = 8.dp, bottom = 8.dp),
-                        color = Color(0xCC203038),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text(
-                            "Для ручного указания углов комнаты отметьте три угла кнопкой справа.",
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    }
+                    if (state.initialHintVisible && state.selectedHistoryIndex < 0) Text(
+                        "Для ручного указания углов комнаты отметьте три угла кнопкой справа.",
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
                     val density = androidx.compose.ui.platform.LocalDensity.current
                     val maxWidthPx = with(density) { maxWidth.toPx() }
                     val maxHeightPx = with(density) { maxHeight.toPx() }
