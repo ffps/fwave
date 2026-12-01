@@ -276,10 +276,31 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         return Math.abs(difference)<=Math.toRadians(8)?(float)snapped:measuredAngle;
     }
 
+    private boolean isRoomPinned(Room room){
+        if(room==null||room.locked)return room!=null;
+        String key=roomKey(room);
+        synchronized(pinnedRooms){for(Room pinned:pinnedRooms)if(roomKey(pinned).equals(key))return true;}
+        return false;
+    }
     public void undoRoomFromCompose(){
         if(!pendingRoomCorners.isEmpty()){pendingRoomCorners.clear();updateComposeState();mapView.postInvalidate();logEvent("Построение комнаты отменено");return;}
-        if(!manualRooms.isEmpty()){manualRooms.remove(manualRooms.size()-1);refreshRoomDisplay();mapView.postInvalidate();logEvent("Последняя ручная комната удалена");}
-        else{List<Room> list=new ArrayList<>(autoRooms.get());if(!list.isEmpty()){Room removed=list.remove(list.size()-1);suppressedAutoRooms.add(roomKey(removed));autoRooms.set(list);refreshRoomDisplay();mapView.postInvalidate();logEvent("Последняя автоматическая комната удалена");}}
+        synchronized(manualRooms){
+            for(int i=manualRooms.size()-1;i>=0;i--){
+                Room room=manualRooms.get(i);
+                if(!isRoomPinned(room)){
+                    manualRooms.remove(i);refreshRoomDisplay();mapView.postInvalidate();logEvent("Последняя незакреплённая ручная комната отменена");return;
+                }
+            }
+        }
+        List<Room> list=new ArrayList<>(autoRooms.get());
+        for(int i=list.size()-1;i>=0;i--){
+            Room room=list.get(i);
+            if(!isRoomPinned(room)){
+                list.remove(i);suppressedAutoRooms.add(roomKey(room));autoRooms.set(list);
+                refreshRoomDisplay();mapView.postInvalidate();logEvent("Последняя незакреплённая автоматическая комната отменена");return;
+            }
+        }
+        Toast.makeText(this,"Нет незакреплённых комнат для отмены",Toast.LENGTH_SHORT).show();
     }
     private void refreshRoomDisplay(){
         List<Room> all=new ArrayList<>(autoRooms.get());synchronized(manualRooms){all.addAll(manualRooms);}List<MergedWall> edges=new ArrayList<>();
