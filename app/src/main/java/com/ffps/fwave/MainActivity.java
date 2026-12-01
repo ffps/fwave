@@ -105,6 +105,8 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     private boolean installRequested;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final AtomicReference<PoseData> latestPose = new AtomicReference<>();
+    private final AtomicReference<PoseData> lastGoodPose = new AtomicReference<>();
+    private volatile long lastGoodPoseAtMs;
     private final List<Sample> samples = new ArrayList<>();
     private final List<Pass> passes = new ArrayList<>();
     private final List<MergedWall> manualWalls = new ArrayList<>();
@@ -224,9 +226,18 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     public void markCornerFromCompose() {
         if (!passActive || firstAnchor == null || !mapReady) return;
         PoseData pose = latestPose.get();
+        boolean recentPoseFallback = false;
         if (pose == null || !pose.tracking) {
-            Toast.makeText(this, "AR-трекинг временно недоступен", Toast.LENGTH_SHORT).show();
-            return;
+            PoseData recentPose = lastGoodPose.get();
+            long poseAge = android.os.SystemClock.elapsedRealtime() - lastGoodPoseAtMs;
+            if (recentPose != null && poseAge >= 0 && poseAge <= 3000) {
+                pose = recentPose;
+                recentPoseFallback = true;
+                logEvent("Ручная отметка использует последнее устойчивое положение ARCore (" + poseAge + " мс назад)");
+            } else {
+                Toast.makeText(this, "AR-трекинг временно недоступен. Немного отведите камеру от стены и повторите.", Toast.LENGTH_SHORT).show();
+                return;
+            }
         }
         float dx = pose.x - firstAnchor.x;
         float dz = pose.z - firstAnchor.z;
@@ -355,6 +366,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         firstAnchor = null; passActive = false; sampleCount = 0;
         wallAngleSet = false; mapWallAngle = 0; mapReady = false;
         poseInitialized = false; jumpPending = false; poseOffsetX = poseOffsetZ = 0;
+        lastGoodPose.set(null); lastGoodPoseAtMs = 0;
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         updateComposeState();
         logEvent("Готово к новому измерению");
@@ -623,6 +635,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             mapRightZ = -mapForwardX;
             mapReady = true;
         }
+        pendingCorner = null;
         passActive = true;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         updateComposeState();
@@ -634,6 +647,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     private void finishPass() {
         if (!passActive) return;
         passActive = false;
+        pendingCorner = null;
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         passes.add(new Pass(sampleCount));
         saveHistoryEntry();
@@ -759,6 +773,11 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 float[] t = camera.getPose().getTranslation();
                 float[] forward = camera.getPose().rotateVector(new float[]{0f, 0f, -1f});
                 updateStablePose(t[0], t[2], forward[0], forward[2], frame.getTimestamp());
+                PoseData stablePose = latestPose.get();
+                if (stablePose != null && stablePose.tracking) {
+                    lastGoodPose.set(stablePose);
+                    lastGoodPoseAtMs = android.os.SystemClock.elapsedRealtime();
+                }
                 updateWallPlanes(frame);
             } else {
                 latestPose.set(new PoseData(0, 0, 0, 0, false));
@@ -1599,18 +1618,8 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 paint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
                 paint.setTextAlign(Paint.Align.CENTER);
                 canvas.drawText("Стены помещения отображаются автоматически.", w * 0.5f, h - dp(48), paint);
-                String second = "Вы можете добавлять их вручную кнопкой";
-                float textWidth = paint.measureText(second);
-                float startX = (w - textWidth - dp(18)) * 0.5f;
-                canvas.drawText(second, startX, h - dp(25), paint);
-                float gx = startX + textWidth + dp(5);
-                float gy = h - dp(37);
-                paint.setColor(0xff80cbc4);
-                paint.setStrokeWidth(dp(2));
-                paint.setStrokeCap(Paint.Cap.ROUND);
-                canvas.drawLine(gx, gy - dp(7), gx, gy + dp(7), paint);
-                canvas.drawLine(gx, gy + dp(7), gx + dp(12), gy + dp(7), paint);
-                paint.setStrokeCap(Paint.Cap.SQUARE);
+                String second = "Вы можете добавлять их вручную кнопкой ∟";
+                canvas.drawText(second, w * 0.5f, h - dp(25), paint);
                 paint.setTextAlign(Paint.Align.LEFT);
                 paint.setTypeface(Typeface.DEFAULT);
             }
