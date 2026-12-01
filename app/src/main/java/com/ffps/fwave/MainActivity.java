@@ -1582,7 +1582,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             setContentDescription("Карта измерений. Кнопка в левом верхнем углу включает следование за траекторией.");
             scaleDetector = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 @Override public boolean onScale(ScaleGestureDetector detector) {
-                    userZoom = Math.max(0.5f, Math.min(8f, userZoom * detector.getScaleFactor()));
+                    userZoom = Math.max(0.5f, Math.min(24f, userZoom * detector.getScaleFactor()));
                     invalidate();
                     return true;
                 }
