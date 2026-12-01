@@ -116,7 +116,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     private final List<CornerMark> pendingRoomCorners = new ArrayList<>();
     private final AtomicReference<List<Room>> autoRooms = new AtomicReference<>(new ArrayList<>());
     private final AtomicReference<List<MergedWall>> rawArWalls = new AtomicReference<>(new ArrayList<>());
-    private final Set<String> suppressedAutoRooms = new HashSet<>();
+    private final Set<String> suppressedAutoRooms = Collections.synchronizedSet(new HashSet<>());
     private boolean showDebugInfo;
     private PoseData firstAnchor;
     private float mapForwardX, mapForwardZ;
