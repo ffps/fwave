@@ -69,6 +69,7 @@ import com.google.ar.core.exceptions.UnavailableSdkTooOldException;
 import com.google.ar.core.exceptions.UnavailableDeviceNotCompatibleException;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -109,7 +110,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     private volatile long lastGoodPoseAtMs;
     private final List<Sample> samples = new ArrayList<>();
     private final List<Pass> passes = new ArrayList<>();
-    private final List<Room> manualRooms = new ArrayList<>();
+    private final List<Room> manualRooms = Collections.synchronizedList(new ArrayList<>());
     private final List<CornerMark> pendingRoomCorners = new ArrayList<>();
     private final AtomicReference<List<Room>> autoRooms = new AtomicReference<>(new ArrayList<>());
     private final AtomicReference<List<MergedWall>> rawArWalls = new AtomicReference<>(new ArrayList<>());
@@ -248,7 +249,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         else{List<Room> list=new ArrayList<>(autoRooms.get());if(!list.isEmpty()){list.remove(list.size()-1);autoRooms.set(list);refreshRoomDisplay();mapView.postInvalidate();logEvent("Последняя автоматическая комната удалена");}}
     }
     private void refreshRoomDisplay(){
-        List<Room> all=new ArrayList<>(autoRooms.get());all.addAll(manualRooms);List<MergedWall> edges=new ArrayList<>();
+        List<Room> all=new ArrayList<>(autoRooms.get());synchronized(manualRooms){all.addAll(manualRooms);}List<MergedWall> edges=new ArrayList<>();
         for(Room room:all)for(int e=0;e<4;e++){float ax=room.x[e],ay=room.y[e],dx=room.x[(e+1)%4]-ax,dy=room.y[(e+1)%4]-ay,len=(float)Math.hypot(dx,dy),cursor=0;List<Doorway> doors=room.doorsForEdge(e);doors.sort((p,q)->Float.compare(p.position,q.position));
             for(Doorway d:doors){float lo=Math.max(cursor,d.position-d.width/2),hi=Math.min(len,d.position+d.width/2);if(lo>cursor+.08f)edges.add(new MergedWall(ax+dx*cursor/len,ay+dy*cursor/len,ax+dx*lo/len,ay+dy*lo/len,2));cursor=Math.max(cursor,hi);}
             if(len>cursor+.08f)edges.add(new MergedWall(ax+dx*cursor/len,ay+dy*cursor/len,ax+dx,ay+dy,2));}mergedWalls.set(edges);
@@ -641,7 +642,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         samples.add(new Sample(x, y, rssi, now, passes.size()));
         if(!autoRooms.get().isEmpty()||!manualRooms.isEmpty()){
             for(Room room:autoRooms.get())detectRoomDoorways(room,samples);
-            for(Room room:manualRooms)detectRoomDoorways(room,samples);
+            synchronized(manualRooms){for(Room room:manualRooms)detectRoomDoorways(room,samples);}
             refreshRoomDisplay();
         }
         mapView.postInvalidate();
@@ -1507,7 +1508,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 drawAngle = (float)historyItem.optDouble("wallAngle");
             } else {
                 drawSamples.addAll(samples);
-                drawRooms.addAll(autoRooms.get()); drawRooms.addAll(manualRooms);
+                drawRooms.addAll(autoRooms.get()); synchronized(manualRooms){drawRooms.addAll(manualRooms);}
                 if(showDebugInfo)debugWalls.addAll(rawArWalls.get());
             }
             boolean showHint = !historyMode && samples.isEmpty() && !passActive;
@@ -1517,6 +1518,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
                 minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
             }
+            for(Room room:drawRooms)for(int i=0;i<4;i++){minX=Math.min(minX,room.x[i]);maxX=Math.max(maxX,room.x[i]);minY=Math.min(minY,room.y[i]);maxY=Math.max(maxY,room.y[i]);}
             for(Room room:drawRooms)for(int i=0;i<4;i++){minX=Math.min(minX,room.x[i]);maxX=Math.max(maxX,room.x[i]);minY=Math.min(minY,room.y[i]);maxY=Math.max(maxY,room.y[i]);}
             for (MergedWall wall : drawWalls) {
                 minX = Math.min(minX, Math.min(wall.x1, wall.x2));
