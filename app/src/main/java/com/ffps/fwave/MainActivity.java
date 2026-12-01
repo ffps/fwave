@@ -70,6 +70,8 @@ import com.google.ar.core.exceptions.UnavailableDeviceNotCompatibleException;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -114,6 +116,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     private final List<CornerMark> pendingRoomCorners = new ArrayList<>();
     private final AtomicReference<List<Room>> autoRooms = new AtomicReference<>(new ArrayList<>());
     private final AtomicReference<List<MergedWall>> rawArWalls = new AtomicReference<>(new ArrayList<>());
+    private final Set<String> suppressedAutoRooms = new HashSet<>();
     private boolean showDebugInfo;
     private PoseData firstAnchor;
     private float mapForwardX, mapForwardZ;
@@ -246,7 +249,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     public void undoRoomFromCompose(){
         if(!pendingRoomCorners.isEmpty()){pendingRoomCorners.clear();updateComposeState();mapView.postInvalidate();logEvent("Построение комнаты отменено");return;}
         if(!manualRooms.isEmpty()){manualRooms.remove(manualRooms.size()-1);refreshRoomDisplay();mapView.postInvalidate();logEvent("Последняя ручная комната удалена");}
-        else{List<Room> list=new ArrayList<>(autoRooms.get());if(!list.isEmpty()){list.remove(list.size()-1);autoRooms.set(list);refreshRoomDisplay();mapView.postInvalidate();logEvent("Последняя автоматическая комната удалена");}}
+        else{List<Room> list=new ArrayList<>(autoRooms.get());if(!list.isEmpty()){Room removed=list.remove(list.size()-1);suppressedAutoRooms.add(roomKey(removed));autoRooms.set(list);refreshRoomDisplay();mapView.postInvalidate();logEvent("Последняя автоматическая комната удалена");}}
     }
     private void refreshRoomDisplay(){
         List<Room> all=new ArrayList<>(autoRooms.get());synchronized(manualRooms){all.addAll(manualRooms);}List<MergedWall> edges=new ArrayList<>();
@@ -266,8 +269,9 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             for(int k=0;k<v.size();k++)for(int n=k+1;n<v.size();n++){RoomLine c=v.get(k),d=v.get(n);double width=Math.abs(c.offset-d.offset);if(width<1.5||width>20)continue;double x1=Math.min(c.offset,d.offset),x2=Math.max(c.offset,d.offset),y1=Math.min(a.offset,b.offset),y2=Math.max(a.offset,b.offset);
                 if(roomCoverage(a,x1,x2)<.62||roomCoverage(b,x1,x2)<.62||roomCoverage(c,y1,y2)<.62||roomCoverage(d,y1,y2)<.62)continue;
                 double[] xx={x1,x2,x2,x1},yy={y1,y1,y2,y2};float[] xs=new float[4],ys=new float[4];for(int z=0;z<4;z++){xs[z]=(float)(ux*xx[z]+vx*yy[z]);ys[z]=(float)(uy*xx[z]+vy*yy[z]);}
-                Room room=new Room(xs,ys);detectRoomDoorways(room,samples);boolean duplicate=false;for(Room old:out)if(Math.hypot((room.x[0]+room.x[2]-old.x[0]-old.x[2])/2,(room.y[0]+room.y[2]-old.y[0]-old.y[2])/2)<.7)duplicate=true;if(!duplicate)out.add(room);}}return out;
+                Room room=new Room(xs,ys);if(suppressedAutoRooms.contains(roomKey(room)))continue;detectRoomDoorways(room,samples);boolean duplicate=false;for(Room old:out)if(Math.hypot((room.x[0]+room.x[2]-old.x[0]-old.x[2])/2,(room.y[0]+room.y[2]-old.y[0]-old.y[2])/2)<.7)duplicate=true;if(!duplicate)out.add(room);}}return out;
     }
+    private String roomKey(Room room){return Math.round((room.x[0]+room.x[2])*.5f*2)+":"+Math.round((room.y[0]+room.y[2])*.5f*2);}
     private void addRoomLine(List<RoomLine> lines,double offset,double lo,double hi){for(RoomLine l:lines)if(Math.abs(l.offset-offset)<.4){l.intervals.add(new double[]{lo,hi});return;}RoomLine l=new RoomLine(offset);l.intervals.add(new double[]{lo,hi});lines.add(l);}
     private double roomCoverage(RoomLine l,double lo,double hi){List<double[]> a=new ArrayList<>();for(double[] p:l.intervals){double x=Math.max(lo,p[0]),y=Math.min(hi,p[1]);if(y>x)a.add(new double[]{x,y});}a.sort((x,y)->Double.compare(x[0],y[0]));double covered=0,end=lo;for(double[] p:a){if(p[0]>end)covered+=p[1]-p[0];else if(p[1]>end)covered+=p[1]-end;end=Math.max(end,p[1]);}return covered/Math.max(.01,hi-lo);}
     public void clearMeasurementFromCompose() { clearMeasurement(); }
@@ -328,7 +332,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
 
     private void clearMeasurement() {
         if (passActive) finishPass();
-        samples.clear(); passes.clear(); wallCache.clear(); manualRooms.clear(); pendingRoomCorners.clear(); autoRooms.set(new ArrayList<>()); rawArWalls.set(new ArrayList<>());
+        samples.clear(); passes.clear(); wallCache.clear(); manualRooms.clear(); pendingRoomCorners.clear(); autoRooms.set(new ArrayList<>()); rawArWalls.set(new ArrayList<>()); suppressedAutoRooms.clear();
         mapView.clearSelection();
         lastRssi = Integer.MIN_VALUE;
         wallSegments.set(new ArrayList<>()); mergedWalls.set(new ArrayList<>());
