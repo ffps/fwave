@@ -113,6 +113,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     private final List<Sample> samples = new ArrayList<>();
     private final List<Pass> passes = new ArrayList<>();
     private final List<Room> manualRooms = Collections.synchronizedList(new ArrayList<>());
+    private final List<Room> pinnedRooms = Collections.synchronizedList(new ArrayList<>());
     private final List<CornerMark> pendingRoomCorners = new ArrayList<>();
     private final AtomicReference<List<Room>> autoRooms = new AtomicReference<>(new ArrayList<>());
     private final AtomicReference<List<MergedWall>> rawArWalls = new AtomicReference<>(new ArrayList<>());
@@ -121,6 +122,8 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     private PoseData firstAnchor;
     private float mapForwardX, mapForwardZ;
     private float mapRightX, mapRightZ;
+    // Map coordinate assigned to the current AR pose; lets a later pass resume from a tapped point.
+    private float mapOriginX, mapOriginY;
     private boolean passActive;
     private int sampleCount;
     private int lastRssi = Integer.MIN_VALUE;
@@ -234,7 +237,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     public void markCornerFromCompose() {
         if(!passActive||firstAnchor==null||!mapReady)return;PoseData pose=latestPose.get();
         if(pose==null||!pose.tracking){PoseData last=lastGoodPose.get();long age=android.os.SystemClock.elapsedRealtime()-lastGoodPoseAtMs;if(last!=null&&age>=0&&age<=3000)pose=last;else{Toast.makeText(this,"AR-трекинг временно недоступен. Повторите отметку позже.",Toast.LENGTH_SHORT).show();return;}}
-        float dx=pose.x-firstAnchor.x,dz=pose.z-firstAnchor.z,x=dx*mapRightX+dz*mapRightZ,y=dx*mapForwardX+dz*mapForwardZ;
+        float dx=pose.x-firstAnchor.x,dz=pose.z-firstAnchor.z,x=mapOriginX+dx*mapRightX+dz*mapRightZ,y=mapOriginY+dx*mapForwardX+dz*mapForwardZ;
         pendingRoomCorners.add(new CornerMark(x,y,0,0));int count=pendingRoomCorners.size();
         if(count<3){updateComposeState();mapView.postInvalidate();Toast.makeText(this,count==1?"Перейдите ко второму углу комнаты":"Перейдите к третьему углу комнаты",Toast.LENGTH_LONG).show();return;}
         CornerMark p1=pendingRoomCorners.get(0),p2=pendingRoomCorners.get(1),p3=pendingRoomCorners.get(2);
@@ -265,13 +268,18 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     private List<Room> findAutoRooms(List<WallSegment> walls){
         double ux=Math.cos(mapWallAngle),uy=Math.sin(mapWallAngle),vx=-uy,vy=ux;List<RoomLine> h=new ArrayList<>(),v=new ArrayList<>();
         for(WallSegment w:walls){if(w.support<3)continue;double x1=w.x1*ux+w.y1*uy,y1=w.x1*vx+w.y1*vy,x2=w.x2*ux+w.y2*uy,y2=w.x2*vx+w.y2*vy;if(w.axis==0)addRoomLine(h,(y1+y2)/2,Math.min(x1,x2),Math.max(x1,x2));else if(w.axis==1)addRoomLine(v,(x1+x2)/2,Math.min(y1,y2),Math.max(y1,y2));}
-        List<Room> out=new ArrayList<>();for(int i=0;i<h.size();i++)for(int j=i+1;j<h.size();j++){RoomLine a=h.get(i),b=h.get(j);double height=Math.abs(a.offset-b.offset);if(height<1.5||height>20)continue;
+        List<Room> out=new ArrayList<>();synchronized(pinnedRooms){for(Room pinned:pinnedRooms)out.add(copyRoom(pinned));}for(int i=0;i<h.size();i++)for(int j=i+1;j<h.size();j++){RoomLine a=h.get(i),b=h.get(j);double height=Math.abs(a.offset-b.offset);if(height<1.5||height>20)continue;
             for(int k=0;k<v.size();k++)for(int n=k+1;n<v.size();n++){RoomLine c=v.get(k),d=v.get(n);double width=Math.abs(c.offset-d.offset);if(width<1.5||width>20)continue;double x1=Math.min(c.offset,d.offset),x2=Math.max(c.offset,d.offset),y1=Math.min(a.offset,b.offset),y2=Math.max(a.offset,b.offset);
                 if(roomCoverage(a,x1,x2)<.62||roomCoverage(b,x1,x2)<.62||roomCoverage(c,y1,y2)<.62||roomCoverage(d,y1,y2)<.62)continue;
                 double[] xx={x1,x2,x2,x1},yy={y1,y1,y2,y2};float[] xs=new float[4],ys=new float[4];for(int z=0;z<4;z++){xs[z]=(float)(ux*xx[z]+vx*yy[z]);ys[z]=(float)(uy*xx[z]+vy*yy[z]);}
                 Room room=new Room(xs,ys);if(suppressedAutoRooms.contains(roomKey(room)))continue;detectRoomDoorways(room,samples);boolean duplicate=false;for(Room old:out)if(Math.hypot((room.x[0]+room.x[2]-old.x[0]-old.x[2])/2,(room.y[0]+room.y[2]-old.y[0]-old.y[2])/2)<.7)duplicate=true;if(!duplicate)out.add(room);}}return out;
     }
     private String roomKey(Room room){return Math.round((room.x[0]+room.x[2])*.5f*2)+":"+Math.round((room.y[0]+room.y[2])*.5f*2);}
+    private Room copyRoom(Room room){Room copy=new Room(room.x.clone(),room.y.clone());copy.locked=room.locked;copy.doors.addAll(room.doors);return copy;}
+    private void reanchorAtMapPoint(float x,float y){PoseData pose=latestPose.get();if(!passActive||pose==null||!pose.tracking){Toast.makeText(this,"Начните обход и дождитесь AR-трекинга",Toast.LENGTH_SHORT).show();return;}firstAnchor=pose;mapOriginX=x;mapOriginY=y;logEvent(String.format(Locale.US,"Начало нового отсчёта координат: %.2f, %.2f м",x,y));Toast.makeText(this,"Новый отсчёт начат от выбранной точки",Toast.LENGTH_SHORT).show();mapView.invalidate();}
+    private void lockRoom(Room room){if(room==null)return;room.locked=true;if(!manualRooms.contains(room)){boolean found=false;synchronized(pinnedRooms){for(Room r:pinnedRooms)if(roomKey(r).equals(roomKey(room))){found=true;break;}if(!found)pinnedRooms.add(copyRoom(room));}}refreshRoomDisplay();mapView.invalidate();logEvent("Комната закреплена");}
+    private void deleteRoom(Room room){if(room==null)return;boolean manual=manualRooms.remove(room);synchronized(pinnedRooms){pinnedRooms.removeIf(r->roomKey(r).equals(roomKey(room)));}List<Room> list=new ArrayList<>(autoRooms.get());list.removeIf(r->roomKey(r).equals(roomKey(room)));autoRooms.set(list);if(!manual)suppressedAutoRooms.add(roomKey(room));refreshRoomDisplay();mapView.invalidate();logEvent("Комната удалена");}
+    private void showRoomActions(Room room){if(room==null)return;LinearLayout actions=new LinearLayout(this);actions.setOrientation(LinearLayout.HORIZONTAL);actions.setGravity(Gravity.CENTER);actions.setPadding(dp(16),dp(12),dp(16),dp(12));AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Комната").setView(actions).create();ImageView lock=new ImageView(this);lock.setImageResource(room.locked?android.R.drawable.ic_lock_lock:android.R.drawable.ic_lock_idle_lock);lock.setPadding(dp(18),dp(12),dp(18),dp(12));lock.setContentDescription("Закрепить комнату");lock.setOnClickListener(v->{dialog.dismiss();lockRoom(room);});ImageView delete=new ImageView(this);delete.setImageResource(android.R.drawable.ic_menu_delete);delete.setPadding(dp(18),dp(12),dp(18),dp(12));delete.setContentDescription("Удалить комнату");delete.setOnClickListener(v->{dialog.dismiss();deleteRoom(room);});actions.addView(lock,new LinearLayout.LayoutParams(dp(72),dp(56)));actions.addView(delete,new LinearLayout.LayoutParams(dp(72),dp(56)));dialog.show();}
     private void addRoomLine(List<RoomLine> lines,double offset,double lo,double hi){for(RoomLine l:lines)if(Math.abs(l.offset-offset)<.4){l.intervals.add(new double[]{lo,hi});return;}RoomLine l=new RoomLine(offset);l.intervals.add(new double[]{lo,hi});lines.add(l);}
     private double roomCoverage(RoomLine l,double lo,double hi){List<double[]> a=new ArrayList<>();for(double[] p:l.intervals){double x=Math.max(lo,p[0]),y=Math.min(hi,p[1]);if(y>x)a.add(new double[]{x,y});}a.sort((x,y)->Double.compare(x[0],y[0]));double covered=0,end=lo;for(double[] p:a){if(p[0]>end)covered+=p[1]-p[0];else if(p[1]>end)covered+=p[1]-end;end=Math.max(end,p[1]);}return covered/Math.max(.01,hi-lo);}
     public void clearMeasurementFromCompose() { clearMeasurement(); }
@@ -336,7 +344,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         mapView.clearSelection();
         lastRssi = Integer.MIN_VALUE;
         wallSegments.set(new ArrayList<>()); mergedWalls.set(new ArrayList<>());
-        firstAnchor = null; passActive = false; sampleCount = 0;
+        firstAnchor = null; passActive = false; sampleCount = 0; mapOriginX = mapOriginY = 0f; pinnedRooms.clear();
         wallAngleSet = false; mapWallAngle = 0; mapReady = false;
         refreshRoomDisplay();
         poseInitialized = false; jumpPending = false; poseOffsetX = poseOffsetZ = 0;
@@ -597,6 +605,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         if (passActive) { finishPass(); return; }
         if (firstAnchor == null) {
             firstAnchor = pose;
+            mapOriginX = mapOriginY = 0f;
             float horizontalLength = (float)Math.hypot(pose.forwardX, pose.forwardZ);
             if (horizontalLength < 0.15f) {
                 logEvent("Телефон наклонён: для начала измерения направьте камеру вертикально и повторите.");
@@ -641,8 +650,8 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         lastRssi = rssi;
         float dx = pose.x - firstAnchor.x;
         float dz = pose.z - firstAnchor.z;
-        float x = dx * mapRightX + dz * mapRightZ;
-        float y = dx * mapForwardX + dz * mapForwardZ;
+        float x = mapOriginX + dx * mapRightX + dz * mapRightZ;
+        float y = mapOriginY + dx * mapForwardX + dz * mapForwardZ;
         samples.add(new Sample(x, y, rssi, now, passes.size()));
         if(!autoRooms.get().isEmpty()||!manualRooms.isEmpty()){
             for(Room room:autoRooms.get())detectRoomDoorways(room,samples);
@@ -872,8 +881,8 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 float[] world = plane.getCenterPose().transformPoint(new float[]{localX, 0f, localZ});
                 float dx = (world[0] + poseOffsetX) - firstAnchor.x;
                 float dz = (world[2] + poseOffsetZ) - firstAnchor.z;
-                points[i][0] = dx * mapRightX + dz * mapRightZ;
-                points[i][1] = dx * mapForwardX + dz * mapForwardZ;
+                points[i][0] = mapOriginX + dx * mapRightX + dz * mapRightZ;
+                points[i][1] = mapOriginY + dx * mapForwardX + dz * mapForwardZ;
             }
 
             if(showDebugInfo){List<MergedWall> raw=new ArrayList<>(rawArWalls.get());for(int i=0;i<count;i++){int n=(i+1)%count;raw.add(new MergedWall(points[i][0],points[i][1],points[n][0],points[n][1],0));}while(raw.size()>3000)raw.remove(0);rawArWalls.set(raw);}
@@ -921,8 +930,8 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
 
         float dx = pose.x - firstAnchor.x;
         float dz = pose.z - firstAnchor.z;
-        double cameraX = dx * mapRightX + dz * mapRightZ;
-        double cameraY = dx * mapForwardX + dz * mapForwardZ;
+        double cameraX = mapOriginX + dx * mapRightX + dz * mapRightZ;
+        double cameraY = mapOriginY + dx * mapForwardX + dz * mapForwardZ;
         int blocked = 0;
         for (double fraction : new double[]{0.25, 0.5, 0.75}) {
             double targetX = candidate.x1 + (candidate.x2 - candidate.x1) * fraction;
@@ -1206,7 +1215,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
 
     private static class Doorway { final int edge; final float position,width; Doorway(int e,float p,float w){edge=e;position=p;width=w;} }
     private static class RoomLine { final double offset; final List<double[]> intervals=new ArrayList<>(); RoomLine(double o){offset=o;} }
-    private static class Room { final float[] x,y; final List<Doorway> doors=new ArrayList<>(); Room(float[] x,float[] y){this.x=x;this.y=y;} List<Doorway> doorsForEdge(int e){List<Doorway> r=new ArrayList<>();for(Doorway d:doors)if(d.edge==e)r.add(d);return r;} }
+    private static class Room { final float[] x,y; final List<Doorway> doors=new ArrayList<>(); boolean locked; Room(float[] x,float[] y){this.x=x;this.y=y;} List<Doorway> doorsForEdge(int e){List<Doorway> r=new ArrayList<>();for(Doorway d:doors)if(d.edge==e)r.add(d);return r;} }
     private static class MergedWall {
         final float x1, y1, x2, y2;
         final int support;
@@ -1375,6 +1384,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         private float lastScale = 1f, lastCenterX, lastCenterY, lastDrawAngle;
         private int selectedSampleIndex = -1;
         private List<Sample> lastDrawSamples = new ArrayList<>();
+        private List<Room> lastDrawRooms = new ArrayList<>();
         private JSONObject historyItem;
 
         void showHistory(JSONObject item) {
@@ -1440,7 +1450,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                     return true;
                 case MotionEvent.ACTION_UP:
                     if (dragging && !touchMoved && !scaleDetector.isInProgress()) {
-                        selectSampleAt(event.getX(), event.getY());
+                        selectAt(event.getX(), event.getY());
                     }
                     dragging = false;
                     return true;
@@ -1451,6 +1461,18 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             }
             return true;
         }
+
+        private void selectAt(float screenX,float screenY){
+            if(lastScale<=0f||historyItem!=null)return;
+            float dx=screenX-(getWidth()*.5f+panX),dy=screenY-(getHeight()*.5f+panY),cos=(float)Math.cos(lastDrawAngle),sin=(float)Math.sin(lastDrawAngle);
+            float wx=lastCenterX+(cos*dx-sin*dy)/lastScale,wy=lastCenterY+(sin*dx+cos*dy)/lastScale;
+            if(passActive&&Math.hypot(wx-mapOriginX,wy-mapOriginY)<=dp(28)/Math.max(1f,lastScale)){reanchorAtMapPoint(wx,wy);return;}
+            Room hit=null;for(Room room:lastDrawRooms)if(pointInRoom(wx,wy,room)){hit=room;break;}
+            if(hit!=null){showRoomActions(hit);return;}
+            if(passActive){reanchorAtMapPoint(wx,wy);return;}
+            selectSampleAt(screenX,screenY);
+        }
+        private boolean pointInRoom(float x,float y,Room room){boolean inside=false;for(int i=0,j=3;i<4;j=i++){float xi=room.x[i],yi=room.y[i],xj=room.x[j],yj=room.y[j];if(((yi>y)!=(yj>y))&&(x<(xj-xi)*(y-yi)/(yj-yi+1e-9f)+xi))inside=!inside;}if(inside)return true;float tolerance=dp(18)/Math.max(1f,lastScale);for(int i=0;i<4;i++){float ax=room.x[i],ay=room.y[i],bx=room.x[(i+1)%4],by=room.y[(i+1)%4],vx=bx-ax,vy=by-ay,t=Math.max(0,Math.min(1,((x-ax)*vx+(y-ay)*vy)/(vx*vx+vy*vy+1e-9f)));if(Math.hypot(x-(ax+t*vx),y-(ay+t*vy))<=tolerance)return true;}return false;}
 
         private void selectSampleAt(float screenX, float screenY) {
             if (lastScale <= 0f || lastDrawSamples.isEmpty()) return;
@@ -1545,6 +1567,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             lastCenterY = centerY;
             lastDrawAngle = drawAngle;
             lastDrawSamples = drawSamples;
+            lastDrawRooms = drawRooms;
 
             canvas.save();
             canvas.translate(w * 0.5f + panX, h * 0.5f + panY);
@@ -1585,17 +1608,11 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             }
 
             if (passActive && !historyMode) {
-                paint.setColor(Color.WHITE);
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(dp(2) / scale);
-                canvas.drawCircle(0f, 0f, dp(7) / scale, paint);
-                paint.setStyle(Paint.Style.FILL);
-                paint.setTextSize(dp(10) / scale);
-                canvas.drawText("AP", dp(9) / scale, -dp(7) / scale, paint);
             }
+            if(passActive&&!historyMode){paint.setColor(Color.WHITE);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(2)/scale);canvas.drawCircle(mapOriginX,mapOriginY,dp(7)/scale,paint);paint.setStyle(Paint.Style.FILL);paint.setTextSize(dp(10)/scale);canvas.drawText("AP",mapOriginX+dp(9)/scale,mapOriginY-dp(7)/scale,paint);}
             if(passActive&&!pendingRoomCorners.isEmpty()&&!historyMode){paint.setColor(0xffffc247);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(2)/scale);for(CornerMark c:pendingRoomCorners)canvas.drawCircle(c.x,c.y,dp(9)/scale,paint);paint.setStyle(Paint.Style.FILL);}
             canvas.restore();
-            if(showHint){paint.setColor(0xeef0f4f5);paint.setTextSize(dp(18));paint.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));paint.setTextAlign(Paint.Align.CENTER);canvas.drawText("Встаньте у точки доступа…",w*.5f,h*.5f,paint);paint.setTextAlign(Paint.Align.LEFT);paint.setTypeface(Typeface.DEFAULT);}
+            if(showHint){String[] lines={"Встаньте у точки доступа.","Нажмите СТАРТ.","Телефон держите вертикально.","Двигайтесь медленно."};paint.setColor(0xeef0f4f5);paint.setTextSize(dp(18));paint.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));paint.setTextAlign(Paint.Align.CENTER);float lineHeight=dp(25);float y=h*.5f-(lines.length-1)*lineHeight*.5f;for(String line:lines){canvas.drawText(line,w*.5f,y,paint);y+=lineHeight;}paint.setTextAlign(Paint.Align.LEFT);paint.setTypeface(Typeface.DEFAULT);}
         }
     }
 }
