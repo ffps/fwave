@@ -1466,6 +1466,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             if(lastScale<=0f||historyItem!=null)return;
             float dx=screenX-(getWidth()*.5f+panX),dy=screenY-(getHeight()*.5f+panY),cos=(float)Math.cos(lastDrawAngle),sin=(float)Math.sin(lastDrawAngle);
             float wx=lastCenterX+(cos*dx-sin*dy)/lastScale,wy=lastCenterY+(sin*dx+cos*dy)/lastScale;
+            if(passActive&&Math.hypot(wx-mapOriginX,wy-mapOriginY)<=dp(28)/Math.max(1f,lastScale)){reanchorAtMapPoint(wx,wy);return;}
             Room hit=null;for(Room room:lastDrawRooms)if(pointInRoom(wx,wy,room)){hit=room;break;}
             if(hit!=null){showRoomActions(hit);return;}
             if(passActive){reanchorAtMapPoint(wx,wy);return;}
