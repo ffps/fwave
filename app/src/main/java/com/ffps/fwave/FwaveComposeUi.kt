@@ -52,6 +52,8 @@ class FwaveUiState(initialCornerExtension: Float, initialWallpaperColors: Boolea
         private set
     var hasData by mutableStateOf(false)
         private set
+    var initialHintVisible by mutableStateOf(true)
+        private set
     var cornerExtension by mutableFloatStateOf(initialCornerExtension)
         private set
     var wallpaperColors by mutableStateOf(initialWallpaperColors)
@@ -72,6 +74,7 @@ class FwaveUiState(initialCornerExtension: Float, initialWallpaperColors: Boolea
         running = isRunning
         hasData = hasMeasurement
     }
+    fun updateInitialHintVisibility(value: Boolean) { initialHintVisible = value }
     fun updateManualCornerCount(value: Int) { manualCornerCount = value }
     fun setSettings(extension: Float, dynamicColors: Boolean, debugInfo: Boolean) {
         cornerExtension = extension
@@ -213,7 +216,7 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                             fontWeight = FontWeight.Bold
                         )
                     }
-                    if (state.running && state.selectedHistoryIndex < 0) Surface(
+                    if (state.initialHintVisible && state.selectedHistoryIndex < 0) Surface(
                         modifier = Modifier.align(Alignment.BottomCenter).padding(start = 92.dp, end = 8.dp, bottom = 8.dp),
                         color = Color(0xCC203038),
                         shape = RoundedCornerShape(12.dp)
