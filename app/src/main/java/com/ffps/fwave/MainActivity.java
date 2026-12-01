@@ -284,13 +284,16 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 float sideP=((p.x-ax)*wy-(p.y-ay)*wx)/len;
                 float sideQ=((q.x-ax)*wy-(q.y-ay)*wx)/len;
                 float sideAfter=((after.x-ax)*wy-(after.y-ay)*wx)/len;
-                if(sideP*sideQ>=0f||Math.abs(sideP)<.10f||Math.abs(sideQ)<.10f)continue;
+                // AR samples can land very close to the wall line; require a small but real offset on both sides.
+                if(sideP*sideQ>=0f||Math.abs(sideP)<.04f||Math.abs(sideQ)<.04f)continue;
                 if(sideBefore*sideP<=0f||sideQ*sideAfter<=0f)continue;
                 float den=(q.x-p.x)*wy-(q.y-p.y)*wx;
                 if(Math.abs(den)<1e-6f)continue;
                 float t=((ax-p.x)*wy-(ay-p.y)*wx)/den;
                 float u=((ax-p.x)*(q.y-p.y)-(ay-p.y)*(q.x-p.x))/den;
-                if(t<=0f||t>=1f||u<.08f||u>.92f)continue;
+                // The opening center is clamped below so a 0.6 m doorway always fits on the wall.
+                // Do not reject a real crossing merely because it is close to a room corner.
+                if(t<=0f||t>=1f||u<.03f||u>.97f)continue;
                 float crossX=p.x+t*(q.x-p.x),crossY=p.y+t*(q.y-p.y);
                 if(Math.hypot(before.x-crossX,before.y-crossY)>2.0||
                    Math.hypot(after.x-crossX,after.y-crossY)>2.0)continue;
