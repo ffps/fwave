@@ -120,6 +120,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     private final AtomicReference<List<MergedWall>> rawArWalls = new AtomicReference<>(new ArrayList<>());
     private final Set<String> suppressedAutoRooms = Collections.synchronizedSet(new HashSet<>());
     private boolean showDebugInfo;
+    private volatile long lastTrackingDiagnosticUpdateMs;
     private boolean initialHintVisible = true;
     private PoseData firstAnchor;
     private float mapForwardX, mapForwardZ;
@@ -825,7 +826,18 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             frame.transformCoordinates2d(Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES, ndcCoordinates, Coordinates2d.TEXTURE_NORMALIZED, transformedCoordinates);
             quadTexCoords.position(0);
             quadTexCoords.put(transformedCoordinates).position(0);
-            boolean tracking = camera.getTrackingState() == TrackingState.TRACKING;
+            TrackingState trackingState = camera.getTrackingState();
+            boolean tracking = trackingState == TrackingState.TRACKING;
+            if (showDebugInfo) {
+                String diagnostic = formatTrackingDiagnostic(camera, trackingState);
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (now - lastTrackingDiagnosticUpdateMs >= 250) {
+                    lastTrackingDiagnosticUpdateMs = now;
+                    handler.post(() -> {
+                        if (uiState != null) uiState.updateTrackingDiagnostic(diagnostic);
+                    });
+                }
+            }
             if (tracking) {
                 float[] t = camera.getPose().getTranslation();
                 float[] forward = camera.getPose().rotateVector(new float[]{0f, 0f, -1f});
@@ -856,6 +868,48 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             GLES20.glDisableVertexAttribArray(pos);
             GLES20.glDisableVertexAttribArray(uv);
         } catch (CameraNotAvailableException | IllegalStateException ignored) { }
+    }
+
+    private String formatTrackingDiagnostic(com.google.ar.core.Camera camera, TrackingState state) {
+        if (state != TrackingState.TRACKING) {
+            String status = "AR: " + state.name();
+            if (state == TrackingState.PAUSED) {
+                com.google.ar.core.TrackingFailureReason reason = camera.getTrackingFailureReason();
+                if (reason != null && reason != com.google.ar.core.TrackingFailureReason.NONE) {
+                    status += " · " + reason.name();
+                }
+            }
+            return status;
+        }
+
+        com.google.ar.core.Pose pose = camera.getPose();
+        float[] forward = pose.rotateVector(new float[]{0f, 0f, -1f});
+        float[] up = pose.rotateVector(new float[]{0f, 1f, 0f});
+        float horizontal = (float)Math.hypot(forward[0], forward[2]);
+        float yaw = horizontal > 0.001f
+                ? (float)Math.toDegrees(Math.atan2(forward[0], -forward[2])) : Float.NaN;
+        float pitch = (float)Math.toDegrees(Math.atan2(forward[1], horizontal));
+
+        float upProjection = up[0] * forward[0] + up[1] * forward[1] + up[2] * forward[2];
+        float refUpX = -forward[0] * upProjection;
+        float refUpY = 1f - forward[1] * upProjection;
+        float refUpZ = -forward[2] * upProjection;
+        float refLength = (float)Math.sqrt(refUpX * refUpX + refUpY * refUpY + refUpZ * refUpZ);
+        float roll = Float.NaN;
+        if (refLength > 0.001f) {
+            refUpX /= refLength; refUpY /= refLength; refUpZ /= refLength;
+            float crossX = refUpY * up[2] - refUpZ * up[1];
+            float crossY = refUpZ * up[0] - refUpX * up[2];
+            float crossZ = refUpX * up[1] - refUpY * up[0];
+            float crossAlongForward = forward[0] * crossX + forward[1] * crossY + forward[2] * crossZ;
+            float dot = refUpX * up[0] + refUpY * up[1] + refUpZ * up[2];
+            roll = (float)Math.toDegrees(Math.atan2(crossAlongForward, dot));
+        }
+
+        return String.format(Locale.US, "AR: TRACKING%nYaw: %s°  Pitch: %+.0f°  Roll: %s°",
+                Float.isNaN(yaw) ? "—" : String.format(Locale.US, "%+.0f", yaw),
+                pitch,
+                Float.isNaN(roll) ? "—" : String.format(Locale.US, "%+.0f", roll));
     }
 
     // Reject isolated ARCore pose jumps. If a new coordinate origin persists for
@@ -1800,20 +1854,25 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             if (side < 0f) { vx = -vx; vy = -vy; }
             float p3x = p2.x + vx * Math.abs(side), p3y = p2.y + vy * Math.abs(side);
             float p4x = p1.x + vx * Math.abs(side), p4y = p1.y + vy * Math.abs(side);
-            paint.setColor(0xffffc247);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(dp(2) / scale);
-            paint.setPathEffect(new android.graphics.DashPathEffect(
-                    new float[]{dp(7) / scale, dp(5) / scale}, 0));
-            android.graphics.Path draft = new android.graphics.Path();
-            draft.moveTo(p1.x, p1.y);
-            draft.lineTo(p2.x, p2.y);
-            draft.lineTo(p3x, p3y);
-            draft.lineTo(p4x, p4y);
-            draft.close();
-            canvas.drawPath(draft, paint);
-            paint.setPathEffect(null);
+            paint.setColor(0xff63d8ff);
             paint.setStyle(Paint.Style.FILL);
+            float radius = dp(2) / scale;
+            drawDottedLine(canvas, p1.x, p1.y, p2.x, p2.y, scale, radius);
+            drawDottedLine(canvas, p2.x, p2.y, p3x, p3y, scale, radius);
+            drawDottedLine(canvas, p3x, p3y, p4x, p4y, scale, radius);
+            drawDottedLine(canvas, p4x, p4y, p1.x, p1.y, scale, radius);
+        }
+
+        private void drawDottedLine(Canvas canvas, float x1, float y1, float x2, float y2,
+                                    float scale, float radius) {
+            float dx = x2 - x1, dy = y2 - y1;
+            float length = (float)Math.hypot(dx, dy);
+            float spacing = dp(7) / scale;
+            int steps = Math.max(1, (int)Math.ceil(length / Math.max(spacing, 0.001f)));
+            for (int i = 0; i <= steps; i++) {
+                float t = (float)i / steps;
+                canvas.drawCircle(x1 + dx * t, y1 + dy * t, radius, paint);
+            }
         }
 
         private void drawFollowButton(Canvas canvas, float width, float height) {
