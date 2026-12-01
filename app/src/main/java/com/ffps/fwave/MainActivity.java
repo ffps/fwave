@@ -229,7 +229,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 passes.size() + (passActive ? 1 : 0), sampleCount);
         uiState.setMeasurement(rssi, stats, passActive,
                 !samples.isEmpty() || !passes.isEmpty() || !wallCache.isEmpty());
-        uiState.setInitialHintVisible(initialHintVisible);
+        uiState.updateInitialHintVisibility(initialHintVisible);
         uiState.setSettings(cornerExtension, wallpaperColors, showDebugInfo);
         uiState.updateManualCornerCount(pendingRoomCorners.size());
     }
