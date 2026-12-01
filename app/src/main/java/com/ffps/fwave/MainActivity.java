@@ -216,7 +216,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         uiState.setMeasurement(rssi, stats, passActive,
                 !samples.isEmpty() || !passes.isEmpty() || !wallCache.isEmpty());
         uiState.setSettings(cornerExtension, wallpaperColors);
-        uiState.setCornerSecondPointPending(pendingCorner != null);
+        uiState.updateCornerSecondPointPending(pendingCorner != null);
     }
 
     public void onStartStopFromCompose() { if (passActive) finishPass(); else setAnchor(); }
