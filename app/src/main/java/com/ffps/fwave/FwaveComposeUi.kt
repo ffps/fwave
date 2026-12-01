@@ -74,7 +74,7 @@ class FwaveUiState(initialCornerExtension: Float, initialWallpaperColors: Boolea
         running = isRunning
         hasData = hasMeasurement
     }
-    fun setInitialHintVisible(value: Boolean) { initialHintVisible = value }
+    fun updateInitialHintVisibility(value: Boolean) { initialHintVisible = value }
     fun updateManualCornerCount(value: Int) { manualCornerCount = value }
     fun setSettings(extension: Float, dynamicColors: Boolean, debugInfo: Boolean) {
         cornerExtension = extension
