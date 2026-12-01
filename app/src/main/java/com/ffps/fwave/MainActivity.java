@@ -1518,6 +1518,10 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
                 minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
             }
+            for (Room room : drawRooms) for (int i = 0; i < 4; i++) {
+                minX = Math.min(minX, room.x[i]); maxX = Math.max(maxX, room.x[i]);
+                minY = Math.min(minY, room.y[i]); maxY = Math.max(maxY, room.y[i]);
+            }
             for(Room room:drawRooms)for(int i=0;i<4;i++){minX=Math.min(minX,room.x[i]);maxX=Math.max(maxX,room.x[i]);minY=Math.min(minY,room.y[i]);maxY=Math.max(maxY,room.y[i]);}
             for(Room room:drawRooms)for(int i=0;i<4;i++){minX=Math.min(minX,room.x[i]);maxX=Math.max(maxX,room.x[i]);minY=Math.min(minY,room.y[i]);maxY=Math.max(maxY,room.y[i]);}
             for (MergedWall wall : drawWalls) {
