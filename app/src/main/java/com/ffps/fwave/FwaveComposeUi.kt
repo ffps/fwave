@@ -60,6 +60,8 @@ class FwaveUiState(initialCornerExtension: Float, initialWallpaperColors: Boolea
         private set
     var showDebugInfo by mutableStateOf(false)
         private set
+    var trackingDiagnostic by mutableStateOf("AR: —")
+        private set
     var logText by mutableStateOf("Журнал пока пуст.")
         private set
     var dialog by mutableStateOf("")
@@ -81,6 +83,7 @@ class FwaveUiState(initialCornerExtension: Float, initialWallpaperColors: Boolea
         wallpaperColors = dynamicColors
         showDebugInfo = debugInfo
     }
+    fun updateTrackingDiagnostic(value: String) { trackingDiagnostic = value }
     fun updateLogText(value: String) { logText = value }
     fun updateUpdateChecking(value: Boolean) { updateChecking = value }
     fun setUpdateResult(message: String, url: String) {
@@ -196,12 +199,24 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                         colors = CardDefaults.cardColors(containerColor = Color(0xCC203038)),
                         shape = RoundedCornerShape(18.dp)
                     ) {
-                        Text(
-                            state.statsText,
+                        Column(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelLarge
-                        )
+                            horizontalAlignment = Alignment.End
+                        ) {
+                            Text(
+                                state.statsText,
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            if (state.showDebugInfo) {
+                                Text(
+                                    state.trackingDiagnostic,
+                                    color = Color.White.copy(alpha = 0.9f),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.End
+                                )
+                            }
+                        }
                     }
                     if (state.running && state.selectedHistoryIndex < 0) Card(
                         modifier = Modifier.align(Alignment.BottomStart).padding(12.dp),
