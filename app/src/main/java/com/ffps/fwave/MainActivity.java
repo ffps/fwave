@@ -284,7 +284,8 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 float sideP=((p.x-ax)*wy-(p.y-ay)*wx)/len;
                 float sideQ=((q.x-ax)*wy-(q.y-ay)*wx)/len;
                 float sideAfter=((after.x-ax)*wy-(after.y-ay)*wx)/len;
-                if(sideP*sideQ>=0f||Math.abs(sideP)<.10f||Math.abs(sideQ)<.10f)continue;
+                // AR samples can land very close to the wall line; require a small but real offset on both sides.
+                if(sideP*sideQ>=0f||Math.abs(sideP)<.04f||Math.abs(sideQ)<.04f)continue;
                 if(sideBefore*sideP<=0f||sideQ*sideAfter<=0f)continue;
                 float den=(q.x-p.x)*wy-(q.y-p.y)*wx;
                 if(Math.abs(den)<1e-6f)continue;
