@@ -1678,36 +1678,37 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             if(lastScale<=0f||historyItem!=null)return;
             float dx=screenX-(getWidth()*.5f+panX),dy=screenY-(getHeight()*.5f+panY),cos=(float)Math.cos(lastDrawAngle),sin=(float)Math.sin(lastDrawAngle);
             float wx=lastCenterX+(cos*dx-sin*dy)/lastScale,wy=lastCenterY+(sin*dx+cos*dy)/lastScale;
-            if(passActive&&Math.hypot(wx-mapOriginX,wy-mapOriginY)<=dp(28)/Math.max(1f,lastScale)){reanchorAtMapPoint(wx,wy);return;}
             Room hit=null;for(Room room:lastDrawRooms)if(pointInRoom(wx,wy,room)){hit=room;break;}
             if(hit!=null){showRoomActions(hit);return;}
-            if(passActive){reanchorAtMapPoint(wx,wy);return;}
+            int sampleIndex=findSampleAt(screenX,screenY);
+            if(passActive&&sampleIndex==0){
+                Sample first=lastDrawSamples.get(0);
+                reanchorAtMapPoint(first.x,first.y);
+                return;
+            }
             selectSampleAt(screenX,screenY);
         }
         private boolean pointInRoom(float x,float y,Room room){boolean inside=false;for(int i=0,j=3;i<4;j=i++){float xi=room.x[i],yi=room.y[i],xj=room.x[j],yj=room.y[j];if(((yi>y)!=(yj>y))&&(x<(xj-xi)*(y-yi)/(yj-yi+1e-9f)+xi))inside=!inside;}if(inside)return true;float tolerance=dp(18)/Math.max(1f,lastScale);for(int i=0;i<4;i++){float ax=room.x[i],ay=room.y[i],bx=room.x[(i+1)%4],by=room.y[(i+1)%4],vx=bx-ax,vy=by-ay,t=Math.max(0,Math.min(1,((x-ax)*vx+(y-ay)*vy)/(vx*vx+vy*vy+1e-9f)));if(Math.hypot(x-(ax+t*vx),y-(ay+t*vy))<=tolerance)return true;}return false;}
 
+        private int findSampleAt(float screenX,float screenY) {
+            if(lastScale<=0f||lastDrawSamples.isEmpty())return -1;
+            float dx=screenX-(getWidth()*.5f+panX),dy=screenY-(getHeight()*.5f+panY);
+            float cos=(float)Math.cos(lastDrawAngle),sin=(float)Math.sin(lastDrawAngle);
+            float worldX=lastCenterX+(cos*dx-sin*dy)/lastScale;
+            float worldY=lastCenterY+(sin*dx+cos*dy)/lastScale;
+            float bestDistance=dp(18)/lastScale;
+            int bestIndex=-1;
+            for(int i=0;i<lastDrawSamples.size();i++){
+                Sample point=lastDrawSamples.get(i);
+                float distance=(float)Math.hypot(point.x-worldX,point.y-worldY);
+                if(distance<=bestDistance){bestDistance=distance;bestIndex=i;}
+            }
+            return bestIndex;
+        }
+
         private void selectSampleAt(float screenX, float screenY) {
             if (lastScale <= 0f || lastDrawSamples.isEmpty()) return;
-
-            float dx = screenX - (getWidth() * 0.5f + panX);
-            float dy = screenY - (getHeight() * 0.5f + panY);
-            float cos = (float)Math.cos(lastDrawAngle);
-            float sin = (float)Math.sin(lastDrawAngle);
-            float worldX = lastCenterX + (cos * dx - sin * dy) / lastScale;
-            float worldY = lastCenterY + (sin * dx + cos * dy) / lastScale;
-
-            float hitRadius = dp(18) / lastScale;
-            float bestDistance = hitRadius;
-            int bestIndex = -1;
-            for (int i = 0; i < lastDrawSamples.size(); i++) {
-                Sample point = lastDrawSamples.get(i);
-                float distance = (float)Math.hypot(point.x - worldX, point.y - worldY);
-                if (distance <= bestDistance) {
-                    bestDistance = distance;
-                    bestIndex = i;
-                }
-            }
-
+            int bestIndex=findSampleAt(screenX,screenY);
             selectedSampleIndex = bestIndex;
             if (bestIndex >= 0) {
                 Sample selected = lastDrawSamples.get(bestIndex);
@@ -1857,7 +1858,12 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                     canvas.drawLine(previous.x, previous.y, p.x, p.y, paint);
                 }
                 paint.setColor(p.rssi >= -55 ? 0xff21c77a : p.rssi >= -67 ? 0xffffc247 : 0xfff05b55);
-                canvas.drawCircle(p.x, p.y, dp(3) / scale, paint);
+                if(i==0){
+                    float halfSize=dp(6)/(float)scale;
+                    canvas.drawRect(p.x-halfSize,p.y-halfSize,p.x+halfSize,p.y+halfSize,paint);
+                }else{
+                    canvas.drawCircle(p.x,p.y,dp(3)/(float)scale,paint);
+                }
                 if (i == selectedSampleIndex) {
                     paint.setColor(Color.WHITE);
                     paint.setStyle(Paint.Style.STROKE);
