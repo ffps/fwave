@@ -290,7 +290,9 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 if(Math.abs(den)<1e-6f)continue;
                 float t=((ax-p.x)*wy-(ay-p.y)*wx)/den;
                 float u=((ax-p.x)*(q.y-p.y)-(ay-p.y)*(q.x-p.x))/den;
-                if(t<=0f||t>=1f||u<.08f||u>.92f)continue;
+                // The opening center is clamped below so a 0.6 m doorway always fits on the wall.
+                // Do not reject a real crossing merely because it is close to a room corner.
+                if(t<=0f||t>=1f||u<.03f||u>.97f)continue;
                 float crossX=p.x+t*(q.x-p.x),crossY=p.y+t*(q.y-p.y);
                 if(Math.hypot(before.x-crossX,before.y-crossY)>2.0||
                    Math.hypot(after.x-crossX,after.y-crossY)>2.0)continue;
