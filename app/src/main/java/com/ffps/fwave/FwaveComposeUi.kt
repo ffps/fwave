@@ -3,6 +3,7 @@ package com.ffps.fwave
 import android.os.Build
 import android.view.View
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
@@ -249,19 +250,59 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                         ) { Text("УДАЛИТЬ") }
                     }
                 } else {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().height(76.dp)
-                    ) {
-                        Button(
-                            onClick = { activity.onStartStopFromCompose() },
-                            modifier = Modifier.align(Alignment.Center)
-                                .width(180.dp).height(52.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (state.running) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                            ),
-                            shape = RoundedCornerShape(26.dp)
+                    if (state.running) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().height(76.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(if (state.running) "СТОП" else "СТАРТ", fontWeight = FontWeight.Bold)
+                            Button(
+                                onClick = { activity.onStartStopFromCompose() },
+                                modifier = Modifier.width(180.dp).height(52.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                shape = RoundedCornerShape(26.dp)
+                            ) {
+                                Text("СТОП", fontWeight = FontWeight.Bold)
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            FilledTonalIconButton(
+                                onClick = { activity.markCornerFromCompose() },
+                                modifier = Modifier.size(52.dp)
+                            ) {
+                                CornerMarkGlyph(Modifier.size(25.dp), MaterialTheme.colorScheme.onSecondaryContainer)
+                            }
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().height(112.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Button(
+                                onClick = { activity.onStartStopFromCompose() },
+                                modifier = Modifier.width(180.dp).height(52.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                shape = RoundedCornerShape(26.dp)
+                            ) {
+                                Text("СТАРТ", fontWeight = FontWeight.Bold)
+                            }
+                            Spacer(Modifier.height(5.dp))
+                            Text(
+                                "Для улучшения обнаружения стен нажимайте на кнопку",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                maxLines = 1
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "когда телефон в углу помещения",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                CornerMarkGlyph(Modifier.size(13.dp), MaterialTheme.colorScheme.primary)
+                            }
                         }
                     }
                 }
@@ -406,6 +447,19 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                 }
             )
         }
+    }
+}
+
+
+@Composable
+private fun CornerMarkGlyph(modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurface) {
+    Canvas(modifier) {
+        val stroke = 2.5.dp.toPx()
+        val start = androidx.compose.ui.geometry.Offset(size.width * 0.30f, size.height * 0.18f)
+        val bend = androidx.compose.ui.geometry.Offset(size.width * 0.30f, size.height * 0.76f)
+        val end = androidx.compose.ui.geometry.Offset(size.width * 0.84f, size.height * 0.76f)
+        drawLine(color, start, bend, strokeWidth = stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        drawLine(color, bend, end, strokeWidth = stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
     }
 }
 
