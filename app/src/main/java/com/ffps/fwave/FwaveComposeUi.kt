@@ -69,7 +69,7 @@ class FwaveUiState(initialCornerExtension: Float, initialWallpaperColors: Boolea
         running = isRunning
         hasData = hasMeasurement
     }
-    fun setCornerSecondPointPending(value: Boolean) { cornerSecondPointPending = value }
+    fun updateCornerSecondPointPending(value: Boolean) { cornerSecondPointPending = value }
     fun setSettings(extension: Float, dynamicColors: Boolean) {
         cornerExtension = extension
         wallpaperColors = dynamicColors
