@@ -72,7 +72,7 @@ class FwaveUiState(initialCornerExtension: Float, initialWallpaperColors: Boolea
         running = isRunning
         hasData = hasMeasurement
     }
-    fun setManualCornerCount(value: Int) { manualCornerCount = value }
+    fun updateManualCornerCount(value: Int) { manualCornerCount = value }
     fun setSettings(extension: Float, dynamicColors: Boolean, debugInfo: Boolean) {
         cornerExtension = extension
         wallpaperColors = dynamicColors
