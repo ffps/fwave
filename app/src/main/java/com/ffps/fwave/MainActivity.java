@@ -245,17 +245,37 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         pendingRoomCorners.add(new CornerMark(x,y,0,0));int count=pendingRoomCorners.size();
         if(count<3){updateComposeState();mapView.postInvalidate();Toast.makeText(this,count==1?"Перейдите ко второму углу комнаты":"Перейдите к третьему углу комнаты",Toast.LENGTH_LONG).show();return;}
         CornerMark p1=pendingRoomCorners.get(0),p2=pendingRoomCorners.get(1),p3=pendingRoomCorners.get(2);
-        float ax=p2.x-p1.x,ay=p2.y-p1.y,len=(float)Math.hypot(ax,ay),bx=p3.x-p2.x,by=p3.y-p2.y;
+        float rawAx=p2.x-p1.x,rawAy=p2.y-p1.y,len=(float)Math.hypot(rawAx,rawAy);
         if(len<1){pendingRoomCorners.remove(2);updateComposeState();mapView.postInvalidate();Toast.makeText(this,"Первая сторона слишком короткая. Первые две точки сохранены.",Toast.LENGTH_SHORT).show();return;}
-        float ux=ax/len,uy=ay/len,vx=-uy,vy=ux,side=bx*vx+by*vy;
+        float angle=snapRoomAxisAngle((float)Math.atan2(rawAy,rawAx));
+        float ux=(float)Math.cos(angle),uy=(float)Math.sin(angle);
+        float p2x=p1.x+ux*len,p2y=p1.y+uy*len;
+        float vx=-uy,vy=ux,bx=p3.x-p2x,by=p3.y-p2y,side=bx*vx+by*vy;
         if(Math.abs(side)<1){pendingRoomCorners.remove(2);updateComposeState();mapView.postInvalidate();Toast.makeText(this,"Третья точка слишком близко к первой стороне. Первые две сохранены — отойдите от неё минимум на 1 м.",Toast.LENGTH_LONG).show();return;}
         if(side<0){vx=-vx;vy=-vy;}
-        float w=Math.abs(side),p3x=p2.x+vx*w,p3y=p2.y+vy*w,p4x=p1.x+vx*w,p4y=p1.y+vy*w;
-        // Project the third mark onto the perpendicular side. Never retain its along-wall drift.
-        Room room=new Room(new float[]{p1.x,p2.x,p3x,p4x},new float[]{p1.y,p2.y,p3y,p4y});
+        float w=Math.abs(side),p3x=p2x+vx*w,p3y=p2y+vy*w,p4x=p1.x+vx*w,p4y=p1.y+vy*w;
+        // Keep the measured length and width, but align the first side to the existing room axis.
+        Room room=new Room(new float[]{p1.x,p2x,p3x,p4x},new float[]{p1.y,p2y,p3y,p4y});
         detectRoomDoorways(room,samples);manualRooms.add(room);pendingRoomCorners.clear();
         refreshRoomDisplay();updateComposeState();mapView.postInvalidate();logEvent(String.format(Locale.US,"Комната построена: %.2f × %.2f м",len,w));Toast.makeText(this,"Комната добавлена",Toast.LENGTH_SHORT).show();
     }
+    // Existing rooms establish the common wall direction for the whole floor plan.
+    // Correct only small angular deviations; larger differences may be genuine geometry.
+    private float snapRoomAxisAngle(float measuredAngle){
+        List<Room> existing=new ArrayList<>(autoRooms.get());
+        synchronized(manualRooms){existing.addAll(manualRooms);}
+        if(existing.isEmpty())return measuredAngle;
+        Room reference=existing.get(0);
+        float referenceAngle=(float)Math.atan2(reference.y[1]-reference.y[0],reference.x[1]-reference.x[0]);
+        double quarterTurn=Math.PI*.5;
+        double turns=Math.rint((measuredAngle-referenceAngle)/quarterTurn);
+        double snapped=referenceAngle+turns*quarterTurn;
+        double difference=measuredAngle-snapped;
+        while(difference>Math.PI)difference-=Math.PI*2;
+        while(difference<-Math.PI)difference+=Math.PI*2;
+        return Math.abs(difference)<=Math.toRadians(8)?(float)snapped:measuredAngle;
+    }
+
     public void undoRoomFromCompose(){
         if(!pendingRoomCorners.isEmpty()){pendingRoomCorners.clear();updateComposeState();mapView.postInvalidate();logEvent("Построение комнаты отменено");return;}
         if(!manualRooms.isEmpty()){manualRooms.remove(manualRooms.size()-1);refreshRoomDisplay();mapView.postInvalidate();logEvent("Последняя ручная комната удалена");}
@@ -1834,7 +1854,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             if(passActive && pendingRoomCorners.size() == 2 && !historyMode) drawPendingRoomDraft(canvas, scale);
             canvas.restore();
             if (!historyMode) drawFollowButton(canvas, w, h);
-            if(showHint){String[] lines={"Встаньте у точки доступа.","Нажмите СТАРТ.","Телефон держите вертикально.","Двигайтесь медленно."};paint.setColor(0xeef0f4f5);paint.setTextSize(dp(18));paint.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));paint.setTextAlign(Paint.Align.CENTER);float lineHeight=dp(25);float y=h*.5f-(lines.length-1)*lineHeight*.5f;for(String line:lines){canvas.drawText(line,w*.5f,y,paint);y+=lineHeight;}paint.setTextAlign(Paint.Align.LEFT);paint.setTypeface(Typeface.DEFAULT);}
+            if(showHint){String[] lines={"Включите освещение.","Встаньте у точки доступа.","Нажмите СТАРТ.","Телефон держите вертикально.","Двигайтесь медленно.","Телефон поворачивайте плавно."};paint.setColor(0xeef0f4f5);paint.setTextSize(dp(18));paint.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));paint.setTextAlign(Paint.Align.CENTER);float lineHeight=dp(25);float y=h*.5f-(lines.length-1)*lineHeight*.5f;for(String line:lines){canvas.drawText(line,w*.5f,y,paint);y+=lineHeight;}paint.setTextAlign(Paint.Align.LEFT);paint.setTypeface(Typeface.DEFAULT);}
         }
 
         private void drawPendingRoomDraft(Canvas canvas, float scale) {
@@ -1844,21 +1864,24 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             float dx = pose.x - firstAnchor.x, dz = pose.z - firstAnchor.z;
             float px = mapOriginX + dx * mapRightX + dz * mapRightZ;
             float py = mapOriginY + dx * mapForwardX + dz * mapForwardZ;
-            float ax = p2.x - p1.x, ay = p2.y - p1.y;
-            float length = (float)Math.hypot(ax, ay);
+            float rawAx = p2.x - p1.x, rawAy = p2.y - p1.y;
+            float length = (float)Math.hypot(rawAx, rawAy);
             if (length < 1f) return;
-            float ux = ax / length, uy = ay / length, vx = -uy, vy = ux;
-            float bx = px - p2.x, by = py - p2.y;
+            float angle = snapRoomAxisAngle((float)Math.atan2(rawAy, rawAx));
+            float ux = (float)Math.cos(angle), uy = (float)Math.sin(angle);
+            float p2x = p1.x + ux * length, p2y = p1.y + uy * length;
+            float vx = -uy, vy = ux;
+            float bx = px - p2x, by = py - p2y;
             float side = bx * vx + by * vy;
             if (Math.abs(side) < .35f) return;
             if (side < 0f) { vx = -vx; vy = -vy; }
-            float p3x = p2.x + vx * Math.abs(side), p3y = p2.y + vy * Math.abs(side);
+            float p3x = p2x + vx * Math.abs(side), p3y = p2y + vy * Math.abs(side);
             float p4x = p1.x + vx * Math.abs(side), p4y = p1.y + vy * Math.abs(side);
             paint.setColor(0xff63d8ff);
             paint.setStyle(Paint.Style.FILL);
             float radius = dp(2) / scale;
-            drawDottedLine(canvas, p1.x, p1.y, p2.x, p2.y, scale, radius);
-            drawDottedLine(canvas, p2.x, p2.y, p3x, p3y, scale, radius);
+            drawDottedLine(canvas, p1.x, p1.y, p2x, p2y, scale, radius);
+            drawDottedLine(canvas, p2x, p2y, p3x, p3y, scale, radius);
             drawDottedLine(canvas, p3x, p3y, p4x, p4y, scale, radius);
             drawDottedLine(canvas, p4x, p4y, p1.x, p1.y, scale, radius);
         }
