@@ -107,6 +107,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     private final AtomicReference<PoseData> latestPose = new AtomicReference<>();
     private final List<Sample> samples = new ArrayList<>();
     private final List<Pass> passes = new ArrayList<>();
+    private final List<CornerMark> manualCornerMarks = new ArrayList<>();
     private PoseData firstAnchor;
     private float mapForwardX, mapForwardZ;
     private float mapRightX, mapRightZ;
@@ -217,6 +218,34 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     }
 
     public void onStartStopFromCompose() { if (passActive) finishPass(); else setAnchor(); }
+
+    public void markCornerFromCompose() {
+        if (!passActive || firstAnchor == null || !mapReady) return;
+        PoseData pose = latestPose.get();
+        if (pose == null || !pose.tracking) {
+            Toast.makeText(this, "AR-трекинг временно недоступен", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        float dx = pose.x - firstAnchor.x;
+        float dz = pose.z - firstAnchor.z;
+        float x = dx * mapRightX + dz * mapRightZ;
+        float y = dx * mapForwardX + dz * mapForwardZ;
+        for (CornerMark mark : manualCornerMarks) {
+            if (Math.hypot(mark.x - x, mark.y - y) < 0.30) {
+                mark.x = x;
+                mark.y = y;
+                mapView.postInvalidate();
+                logEvent(String.format(Locale.US, "Положение угла уточнено: %.2f, %.2f м", x, y));
+                Toast.makeText(this, "Угол отмечен", Toast.LENGTH_SHORT).show();
+                return;
+            }
+        }
+        manualCornerMarks.add(new CornerMark(x, y));
+        mapView.postInvalidate();
+        logEvent(String.format(Locale.US, "Угол отмечен: %.2f, %.2f м", x, y));
+        Toast.makeText(this, "Угол отмечен", Toast.LENGTH_SHORT).show();
+    }
+
     public void clearMeasurementFromCompose() { clearMeasurement(); }
     public void openProjectFromCompose() { openUrl("https://github.com/ffps/fwave"); }
     public void openUrlFromCompose(String url) { openUrl(url); }
@@ -274,7 +303,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
 
     private void clearMeasurement() {
         if (passActive) finishPass();
-        samples.clear(); passes.clear(); wallCache.clear();
+        samples.clear(); passes.clear(); wallCache.clear(); manualCornerMarks.clear();
         mapView.clearSelection();
         lastRssi = Integer.MIN_VALUE;
         wallSegments.set(new ArrayList<>()); mergedWalls.set(new ArrayList<>());
@@ -379,7 +408,16 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             item.put("samples", pts);
             JSONArray ws = new JSONArray();
             for (MergedWall w : mergedWalls.get()) { JSONObject o=new JSONObject(); o.put("x1",roundExportCoordinate(w.x1)); o.put("y1",roundExportCoordinate(w.y1)); o.put("x2",roundExportCoordinate(w.x2)); o.put("y2",roundExportCoordinate(w.y2)); o.put("support",w.support); ws.put(o); }
-            item.put("walls", ws); item.put("wallAngle", mapWallAngle);
+            item.put("walls", ws);
+            JSONArray marks = new JSONArray();
+            for (CornerMark mark : manualCornerMarks) {
+                JSONObject o = new JSONObject();
+                o.put("x", roundExportCoordinate(mark.x));
+                o.put("y", roundExportCoordinate(mark.y));
+                marks.put(o);
+            }
+            item.put("cornerMarks", marks);
+            item.put("wallAngle", mapWallAngle);
             return item;
         } catch (Exception e) { logEvent("Ошибка формирования snapshot: " + e); return null; }
     }
@@ -907,7 +945,11 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 double atB = offsetA;
                 double distanceA = Math.min(Math.abs(atA - aLo), Math.abs(atA - aHi));
                 double distanceB = Math.min(Math.abs(atB - bLo), Math.abs(atB - bHi));
-                if (distanceA > maxExtension || distanceB > maxExtension) continue;
+                double cornerX = ux * atA + vx * offsetA;
+                double cornerY = uy * atA + vy * offsetA;
+                boolean manuallyConfirmed = isNearManualCornerMark(cornerX, cornerY);
+                double allowedExtension = manuallyConfirmed ? Math.max(maxExtension, 2.0) : maxExtension;
+                if (distanceA > allowedExtension || distanceB > allowedExtension) continue;
 
                 // Extend only from a nearby endpoint; never bridge a long missing wall.
                 if (atA < aLo - 0.05) {
@@ -922,6 +964,15 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 }
             }
         }
+    }
+
+    // A manual mark confirms the nearby intersection; the phone may stand slightly
+    // inside the room, so the tolerance deliberately allows a small position offset.
+    private boolean isNearManualCornerMark(double x, double y) {
+        for (CornerMark mark : manualCornerMarks) {
+            if (Math.hypot(mark.x - x, mark.y - y) <= 0.55) return true;
+        }
+        return false;
     }
 
     // Remove short overhangs where a perpendicular wall clearly forms the corner.
@@ -1261,6 +1312,10 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         PoseData(float x, float z, float forwardX, float forwardZ, boolean tracking) {
             this.x=x; this.z=z; this.forwardX=forwardX; this.forwardZ=forwardZ; this.tracking=tracking;
         }
+    }
+    private static class CornerMark {
+        float x, y;
+        CornerMark(float x, float y) { this.x = x; this.y = y; }
     }
     private static class Sample {
         float x, y; final int rssi; final long time; final int passIndex;
