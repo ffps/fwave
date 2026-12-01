@@ -246,8 +246,8 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         CornerMark p1=pendingRoomCorners.get(0),p2=pendingRoomCorners.get(1),p3=pendingRoomCorners.get(2);
         float ax=p2.x-p1.x,ay=p2.y-p1.y,len=(float)Math.hypot(ax,ay),bx=p3.x-p2.x,by=p3.y-p2.y;
         if(len<1){pendingRoomCorners.remove(2);updateComposeState();mapView.postInvalidate();Toast.makeText(this,"Первая сторона слишком короткая. Первые две точки сохранены.",Toast.LENGTH_SHORT).show();return;}
-        float ux=ax/len,uy=ay/len,vx=-uy,vy=ux,along=bx*ux+by*uy,side=bx*vx+by*vy;
-        if(Math.abs(side)<1||Math.abs(along)>Math.max(.9f,Math.abs(side)*.35f)){pendingRoomCorners.remove(2);updateComposeState();mapView.postInvalidate();Toast.makeText(this,"Третья точка не подходит. Первые две сохранены — попробуйте отметить угол ещё раз.",Toast.LENGTH_LONG).show();return;}
+        float ux=ax/len,uy=ay/len,vx=-uy,vy=ux,side=bx*vx+by*vy;
+        if(Math.abs(side)<1){pendingRoomCorners.remove(2);updateComposeState();mapView.postInvalidate();Toast.makeText(this,"Третья точка слишком близко к первой стороне. Первые две сохранены — отойдите от неё минимум на 1 м.",Toast.LENGTH_LONG).show();return;}
         if(side<0){vx=-vx;vy=-vy;}
         float w=Math.abs(side),p3x=p2.x+vx*w,p3y=p2.y+vy*w,p4x=p1.x+vx*w,p4y=p1.y+vy*w;
         // Project the third mark onto the perpendicular side. Never retain its along-wall drift.
@@ -1795,8 +1795,8 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             if (length < 1f) return;
             float ux = ax / length, uy = ay / length, vx = -uy, vy = ux;
             float bx = px - p2.x, by = py - p2.y;
-            float along = bx * ux + by * uy, side = bx * vx + by * vy;
-            if (Math.abs(side) < .35f || Math.abs(along) > Math.max(.9f, Math.abs(side) * .35f)) return;
+            float side = bx * vx + by * vy;
+            if (Math.abs(side) < .35f) return;
             if (side < 0f) { vx = -vx; vy = -vy; }
             float p3x = p2.x + vx * Math.abs(side), p3y = p2.y + vy * Math.abs(side);
             float p4x = p1.x + vx * Math.abs(side), p4y = p1.y + vy * Math.abs(side);
