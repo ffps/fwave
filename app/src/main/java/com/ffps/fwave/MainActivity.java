@@ -1561,7 +1561,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
 
             paint.setStrokeCap(Paint.Cap.SQUARE);
             if(historyMode){for(MergedWall wall:drawWalls){paint.setColor(wall.support==0?0xffb8e6c4:0xff78939d);paint.setStrokeWidth(.18f);canvas.drawLine(wall.x1,wall.y1,wall.x2,wall.y2,paint);}}
-            else{if(showDebugInfo){paint.setColor(0xff87939a);paint.setStrokeWidth(.035f);paint.setStyle(Paint.Style.STROKE);paint.setPathEffect(new android.graphics.DashPathEffect(new float[]{.12f,.10f},0));for(MergedWall w:debugWalls)canvas.drawLine(w.x1,w.y1,w.x2,w.y2,paint);paint.setPathEffect(null);paint.setStyle(Paint.Style.FILL);}
+            else{if(showDebugInfo){paint.setColor(0xff87939a);paint.setStrokeWidth(.035f);paint.setStyle(Paint.Style.STROKE);paint.setPathEffect(new android.graphics.DashPathEffect(new float[]{.12f,.10f},0));for(MergedWall debugWall:debugWalls)canvas.drawLine(debugWall.x1,debugWall.y1,debugWall.x2,debugWall.y2,paint);paint.setPathEffect(null);paint.setStyle(Paint.Style.FILL);}
                 for(Room room:drawRooms)for(int e=0;e<4;e++){float ax=room.x[e],ay=room.y[e],dx=room.x[(e+1)%4]-ax,dy=room.y[(e+1)%4]-ay,len=(float)Math.hypot(dx,dy),cursor=0;List<Doorway> doors=room.doorsForEdge(e);doors.sort((p,q)->Float.compare(p.position,q.position));paint.setColor(0xffb8e6c4);paint.setStrokeWidth(.18f);for(Doorway d:doors){float lo=Math.max(cursor,d.position-d.width/2),hi=Math.min(len,d.position+d.width/2);if(lo>cursor+.08f)canvas.drawLine(ax+dx*cursor/len,ay+dy*cursor/len,ax+dx*lo/len,ay+dy*lo/len,paint);cursor=Math.max(cursor,hi);}if(len>cursor+.08f)canvas.drawLine(ax+dx*cursor/len,ay+dy*cursor/len,ax+dx,ay+dy,paint);}}
 
             Sample previous = null;
