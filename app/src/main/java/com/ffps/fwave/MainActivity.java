@@ -69,6 +69,9 @@ import com.google.ar.core.exceptions.UnavailableSdkTooOldException;
 import com.google.ar.core.exceptions.UnavailableDeviceNotCompatibleException;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -109,10 +112,12 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     private volatile long lastGoodPoseAtMs;
     private final List<Sample> samples = new ArrayList<>();
     private final List<Pass> passes = new ArrayList<>();
-    private final List<MergedWall> manualWalls = new ArrayList<>();
-    private CornerMark pendingCorner;
-    private boolean manualWallAngleSet;
-    private float manualWallAngle;
+    private final List<Room> manualRooms = Collections.synchronizedList(new ArrayList<>());
+    private final List<CornerMark> pendingRoomCorners = new ArrayList<>();
+    private final AtomicReference<List<Room>> autoRooms = new AtomicReference<>(new ArrayList<>());
+    private final AtomicReference<List<MergedWall>> rawArWalls = new AtomicReference<>(new ArrayList<>());
+    private final Set<String> suppressedAutoRooms = Collections.synchronizedSet(new HashSet<>());
+    private boolean showDebugInfo;
     private PoseData firstAnchor;
     private float mapForwardX, mapForwardZ;
     private float mapRightX, mapRightZ;
@@ -146,6 +151,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         preferences = getSharedPreferences("fwave", MODE_PRIVATE);
         cornerExtension = preferences.getFloat("corner_extension", 1.4f);
         wallpaperColors = preferences.getBoolean("wallpaper_colors", true);
+        showDebugInfo = preferences.getBoolean("show_debug_info", false);
         loadHistory();
         buildUi();
         logEvent("fWave запущен " + BuildConfig.VERSION_NAME);
@@ -219,161 +225,65 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 passes.size() + (passActive ? 1 : 0), sampleCount);
         uiState.setMeasurement(rssi, stats, passActive,
                 !samples.isEmpty() || !passes.isEmpty() || !wallCache.isEmpty());
-        uiState.setSettings(cornerExtension, wallpaperColors);
-        uiState.updateCornerSecondPointPending(pendingCorner != null);
+        uiState.setSettings(cornerExtension, wallpaperColors, showDebugInfo);
+        uiState.updateManualCornerCount(pendingRoomCorners.size());
     }
 
     public void onStartStopFromCompose() { if (passActive) finishPass(); else setAnchor(); }
 
     public void markCornerFromCompose() {
-        if (!passActive || firstAnchor == null || !mapReady) return;
-        PoseData pose = latestPose.get();
-        boolean recentPoseFallback = false;
-        if (pose == null || !pose.tracking) {
-            PoseData recentPose = lastGoodPose.get();
-            long poseAge = android.os.SystemClock.elapsedRealtime() - lastGoodPoseAtMs;
-            if (recentPose != null && poseAge >= 0 && poseAge <= 3000) {
-                pose = recentPose;
-                recentPoseFallback = true;
-                logEvent("Ручная отметка использует последнее устойчивое положение ARCore (" + poseAge + " мс назад)");
-            } else {
-                Toast.makeText(this, "AR-трекинг временно недоступен. Немного отведите камеру от стены и повторите.", Toast.LENGTH_SHORT).show();
-                return;
-            }
-        }
-        float dx = pose.x - firstAnchor.x;
-        float dz = pose.z - firstAnchor.z;
-        float x = dx * mapRightX + dz * mapRightZ;
-        float y = dx * mapForwardX + dz * mapForwardZ;
-        float forwardX = pose.forwardX * mapRightX + pose.forwardZ * mapRightZ;
-        float forwardY = pose.forwardX * mapForwardX + pose.forwardZ * mapForwardZ;
-        float forwardLength = (float)Math.hypot(forwardX, forwardY);
-        if (forwardLength > 0.01f) {
-            forwardX /= forwardLength;
-            forwardY /= forwardLength;
-        }
-
-        if (pendingCorner == null) {
-            pendingCorner = new CornerMark(x, y, forwardX, forwardY);
-            updateComposeState();
-            mapView.postInvalidate();
-            logEvent(String.format(Locale.US, "Первый угол стены отмечен: %.2f, %.2f м", x, y));
-            Toast.makeText(this, "Отметьте второй угол стены", Toast.LENGTH_LONG).show();
-            return;
-        }
-
-        float rawDx = x - pendingCorner.x;
-        float rawDy = y - pendingCorner.y;
-        float distance = (float)Math.hypot(rawDx, rawDy);
-        if (distance < 0.35f) {
-            logEvent("Ручное построение стены отменено: второй угол слишком близко к первому");
-            pendingCorner = null;
-            updateComposeState();
-            mapView.postInvalidate();
-            Toast.makeText(this, "Построение стены отменено", Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        float startX = pendingCorner.x;
-        float startY = pendingCorner.y;
-        float endX = x;
-        float endY = y;
-        float nx = -rawDy / distance;
-        float ny = rawDx / distance;
-        float facingX = pendingCorner.forwardX + forwardX;
-        float facingY = pendingCorner.forwardY + forwardY;
-        float facingLength = (float)Math.hypot(facingX, facingY);
-        if (facingLength > 0.15f) {
-            facingX /= facingLength;
-            facingY /= facingLength;
-        } else {
-            facingX = -((pendingCorner.x + x) * 0.5f);
-            facingY = -((pendingCorner.y + y) * 0.5f);
-            facingLength = (float)Math.hypot(facingX, facingY);
-            if (facingLength > 0.01f) { facingX /= facingLength; facingY /= facingLength; }
-        }
-        if (nx * facingX + ny * facingY < 0f) { nx = -nx; ny = -ny; }
-
-        boolean snappedToExistingCorner = false;
-        if (manualWallAngleSet) {
-            double base = manualWallAngle;
-            double ux0 = Math.cos(base), uy0 = Math.sin(base);
-            double ux1 = -uy0, uy1 = ux0;
-            double projection0 = rawDx * ux0 + rawDy * uy0;
-            double projection1 = rawDx * ux1 + rawDy * uy1;
-            double ux, uy, projection;
-            if (Math.abs(projection0) >= Math.abs(projection1)) {
-                ux = ux0; uy = uy0; projection = projection0;
-            } else {
-                ux = ux1; uy = uy1; projection = projection1;
-            }
-            float bestDistance = 0.80f;
-            for (MergedWall old : manualWalls) {
-                float d1 = (float)Math.hypot(pendingCorner.x - old.x1, pendingCorner.y - old.y1);
-                if (d1 < bestDistance) {
-                    bestDistance = d1;
-                    startX = old.x1; startY = old.y1;
-                    snappedToExistingCorner = true;
-                }
-                float d2 = (float)Math.hypot(pendingCorner.x - old.x2, pendingCorner.y - old.y2);
-                if (d2 < bestDistance) {
-                    bestDistance = d2;
-                    startX = old.x2; startY = old.y2;
-                    snappedToExistingCorner = true;
-                }
-            }
-            if (Math.abs(projection) < 0.35) {
-                pendingCorner = null;
-                updateComposeState();
-                mapView.postInvalidate();
-                Toast.makeText(this, "Стена слишком короткая после выравнивания", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            endX = (float)(startX + ux * projection);
-            endY = (float)(startY + uy * projection);
-            logEvent(String.format(Locale.US,
-                    "Ручная стена выровнена по прямоугольной сетке: угол %.1f°, длина %.2f м",
-                    Math.toDegrees(Math.atan2(uy, ux)), Math.abs(projection)));
-        } else {
-            manualWallAngle = (float)Math.atan2(rawDy, rawDx);
-            manualWallAngleSet = true;
-        }
-
-        float wallDx = endX - startX;
-        float wallDy = endY - startY;
-        float wallLength = (float)Math.hypot(wallDx, wallDy);
-        float wallNx = -wallDy / wallLength;
-        float wallNy = wallDx / wallLength;
-        if (wallNx * facingX + wallNy * facingY < 0f) {
-            wallNx = -wallNx; wallNy = -wallNy;
-        }
-        // The first segment is offset slightly into the room. Later segments that
-        // meet an existing manual endpoint reuse that endpoint to close the corner.
-        float offset = snappedToExistingCorner ? 0f : 0.12f;
-        float ox = wallNx * offset, oy = wallNy * offset;
-        MergedWall wall = new MergedWall(
-                startX + ox, startY + oy,
-                endX + ox, endY + oy, 0);
-        manualWalls.add(wall);
-        List<MergedWall> display = new ArrayList<>(mergedWalls.get());
-        display.add(wall);
-        mergedWalls.set(display);
-        logEvent(String.format(Locale.US, "Ручная стена добавлена: длина %.2f м, смещение %.2f м", wallLength, offset));
-        pendingCorner = null;
-        updateComposeState();
-        mapView.postInvalidate();
-        Toast.makeText(this, "Стена добавлена", Toast.LENGTH_SHORT).show();
+        if(!passActive||firstAnchor==null||!mapReady)return;PoseData pose=latestPose.get();
+        if(pose==null||!pose.tracking){PoseData last=lastGoodPose.get();long age=android.os.SystemClock.elapsedRealtime()-lastGoodPoseAtMs;if(last!=null&&age>=0&&age<=3000)pose=last;else{Toast.makeText(this,"AR-трекинг временно недоступен. Повторите отметку позже.",Toast.LENGTH_SHORT).show();return;}}
+        float dx=pose.x-firstAnchor.x,dz=pose.z-firstAnchor.z,x=dx*mapRightX+dz*mapRightZ,y=dx*mapForwardX+dz*mapForwardZ;
+        pendingRoomCorners.add(new CornerMark(x,y,0,0));int count=pendingRoomCorners.size();
+        if(count<3){updateComposeState();mapView.postInvalidate();Toast.makeText(this,count==1?"Перейдите ко второму углу комнаты":"Перейдите к третьему углу комнаты",Toast.LENGTH_LONG).show();return;}
+        CornerMark p1=pendingRoomCorners.get(0),p2=pendingRoomCorners.get(1),p3=pendingRoomCorners.get(2);
+        float ax=p2.x-p1.x,ay=p2.y-p1.y,len=(float)Math.hypot(ax,ay),bx=p3.x-p2.x,by=p3.y-p2.y;
+        if(len<1){pendingRoomCorners.clear();updateComposeState();mapView.postInvalidate();Toast.makeText(this,"Первая сторона слишком короткая",Toast.LENGTH_SHORT).show();return;}
+        float ux=ax/len,uy=ay/len,vx=-uy,vy=ux,along=bx*ux+by*uy,side=bx*vx+by*vy;
+        if(Math.abs(side)<1||Math.abs(along)>Math.max(.9f,Math.abs(side)*.35f)){pendingRoomCorners.clear();updateComposeState();mapView.postInvalidate();Toast.makeText(this,"Третий угол должен находиться на перпендикулярной стене",Toast.LENGTH_LONG).show();return;}
+        if(side<0){vx=-vx;vy=-vy;}float w=Math.abs(side),p4x=p1.x+vx*w,p4y=p1.y+vy*w;
+        Room room=new Room(new float[]{p1.x,p2.x,p3.x,p4x},new float[]{p1.y,p2.y,p3.y,p4y});detectRoomDoorways(room,samples);manualRooms.add(room);pendingRoomCorners.clear();
+        refreshRoomDisplay();updateComposeState();mapView.postInvalidate();logEvent(String.format(Locale.US,"Комната построена: %.2f × %.2f м",len,w));Toast.makeText(this,"Комната добавлена",Toast.LENGTH_SHORT).show();
     }
-
+    public void undoRoomFromCompose(){
+        if(!pendingRoomCorners.isEmpty()){pendingRoomCorners.clear();updateComposeState();mapView.postInvalidate();logEvent("Построение комнаты отменено");return;}
+        if(!manualRooms.isEmpty()){manualRooms.remove(manualRooms.size()-1);refreshRoomDisplay();mapView.postInvalidate();logEvent("Последняя ручная комната удалена");}
+        else{List<Room> list=new ArrayList<>(autoRooms.get());if(!list.isEmpty()){Room removed=list.remove(list.size()-1);suppressedAutoRooms.add(roomKey(removed));autoRooms.set(list);refreshRoomDisplay();mapView.postInvalidate();logEvent("Последняя автоматическая комната удалена");}}
+    }
+    private void refreshRoomDisplay(){
+        List<Room> all=new ArrayList<>(autoRooms.get());synchronized(manualRooms){all.addAll(manualRooms);}List<MergedWall> edges=new ArrayList<>();
+        for(Room room:all)for(int e=0;e<4;e++){float ax=room.x[e],ay=room.y[e],dx=room.x[(e+1)%4]-ax,dy=room.y[(e+1)%4]-ay,len=(float)Math.hypot(dx,dy),cursor=0;List<Doorway> doors=room.doorsForEdge(e);doors.sort((p,q)->Float.compare(p.position,q.position));
+            for(Doorway d:doors){float lo=Math.max(cursor,d.position-d.width/2),hi=Math.min(len,d.position+d.width/2);if(lo>cursor+.08f)edges.add(new MergedWall(ax+dx*cursor/len,ay+dy*cursor/len,ax+dx*lo/len,ay+dy*lo/len,2));cursor=Math.max(cursor,hi);}
+            if(len>cursor+.08f)edges.add(new MergedWall(ax+dx*cursor/len,ay+dy*cursor/len,ax+dx,ay+dy,2));}mergedWalls.set(edges);
+    }
+    private void detectRoomDoorways(Room room,List<Sample> route){
+        for(int e=0;e<4;e++){float ax=room.x[e],ay=room.y[e],wx=room.x[(e+1)%4]-ax,wy=room.y[(e+1)%4]-ay,len=(float)Math.hypot(wx,wy);
+            for(int i=1;i<route.size();i++){Sample p=route.get(i-1),q=route.get(i);if(p.passIndex!=q.passIndex)continue;float rx=q.x-p.x,ry=q.y-p.y,move=(float)Math.hypot(rx,ry);if(move<.08f||move>1.5f)continue;float den=rx*wy-ry*wx;if(Math.abs(den)<1e-6f)continue;
+                float t=((ax-p.x)*wy-(ay-p.y)*wx)/den,u=((ax-p.x)*ry-(ay-p.y)*rx)/den;if(t<=0||t>=1||u<.12f||u>.88f)continue;float pos=u*len;boolean duplicate=false;for(Doorway d:room.doors)if(d.edge==e&&Math.abs(d.position-pos)<.65f)duplicate=true;if(!duplicate)room.doors.add(new Doorway(e,pos,.8f));}}
+    }
+    private List<Room> findAutoRooms(List<WallSegment> walls){
+        double ux=Math.cos(mapWallAngle),uy=Math.sin(mapWallAngle),vx=-uy,vy=ux;List<RoomLine> h=new ArrayList<>(),v=new ArrayList<>();
+        for(WallSegment w:walls){if(w.support<3)continue;double x1=w.x1*ux+w.y1*uy,y1=w.x1*vx+w.y1*vy,x2=w.x2*ux+w.y2*uy,y2=w.x2*vx+w.y2*vy;if(w.axis==0)addRoomLine(h,(y1+y2)/2,Math.min(x1,x2),Math.max(x1,x2));else if(w.axis==1)addRoomLine(v,(x1+x2)/2,Math.min(y1,y2),Math.max(y1,y2));}
+        List<Room> out=new ArrayList<>();for(int i=0;i<h.size();i++)for(int j=i+1;j<h.size();j++){RoomLine a=h.get(i),b=h.get(j);double height=Math.abs(a.offset-b.offset);if(height<1.5||height>20)continue;
+            for(int k=0;k<v.size();k++)for(int n=k+1;n<v.size();n++){RoomLine c=v.get(k),d=v.get(n);double width=Math.abs(c.offset-d.offset);if(width<1.5||width>20)continue;double x1=Math.min(c.offset,d.offset),x2=Math.max(c.offset,d.offset),y1=Math.min(a.offset,b.offset),y2=Math.max(a.offset,b.offset);
+                if(roomCoverage(a,x1,x2)<.62||roomCoverage(b,x1,x2)<.62||roomCoverage(c,y1,y2)<.62||roomCoverage(d,y1,y2)<.62)continue;
+                double[] xx={x1,x2,x2,x1},yy={y1,y1,y2,y2};float[] xs=new float[4],ys=new float[4];for(int z=0;z<4;z++){xs[z]=(float)(ux*xx[z]+vx*yy[z]);ys[z]=(float)(uy*xx[z]+vy*yy[z]);}
+                Room room=new Room(xs,ys);if(suppressedAutoRooms.contains(roomKey(room)))continue;detectRoomDoorways(room,samples);boolean duplicate=false;for(Room old:out)if(Math.hypot((room.x[0]+room.x[2]-old.x[0]-old.x[2])/2,(room.y[0]+room.y[2]-old.y[0]-old.y[2])/2)<.7)duplicate=true;if(!duplicate)out.add(room);}}return out;
+    }
+    private String roomKey(Room room){return Math.round((room.x[0]+room.x[2])*.5f*2)+":"+Math.round((room.y[0]+room.y[2])*.5f*2);}
+    private void addRoomLine(List<RoomLine> lines,double offset,double lo,double hi){for(RoomLine l:lines)if(Math.abs(l.offset-offset)<.4){l.intervals.add(new double[]{lo,hi});return;}RoomLine l=new RoomLine(offset);l.intervals.add(new double[]{lo,hi});lines.add(l);}
+    private double roomCoverage(RoomLine l,double lo,double hi){List<double[]> a=new ArrayList<>();for(double[] p:l.intervals){double x=Math.max(lo,p[0]),y=Math.min(hi,p[1]);if(y>x)a.add(new double[]{x,y});}a.sort((x,y)->Double.compare(x[0],y[0]));double covered=0,end=lo;for(double[] p:a){if(p[0]>end)covered+=p[1]-p[0];else if(p[1]>end)covered+=p[1]-end;end=Math.max(end,p[1]);}return covered/Math.max(.01,hi-lo);}
     public void clearMeasurementFromCompose() { clearMeasurement(); }
     public void openProjectFromCompose() { openUrl("https://github.com/ffps/fwave"); }
     public void openUrlFromCompose(String url) { openUrl(url); }
 
-    public void saveSettingsFromCompose(float extension, boolean dynamicColors) {
+    public void saveSettingsFromCompose(float extension, boolean dynamicColors, boolean debugInfo) {
         cornerExtension = Math.max(0.5f, Math.min(2.5f, extension));
         wallpaperColors = dynamicColors;
+        showDebugInfo = debugInfo;
         preferences.edit().putFloat("corner_extension", cornerExtension)
-                .putBoolean("wallpaper_colors", wallpaperColors).apply();
+                .putBoolean("wallpaper_colors", wallpaperColors).putBoolean("show_debug_info", showDebugInfo).apply();
         updateComposeState();
         logEvent("Настройки изменены: достраивание " + cornerExtension
                 + " м, wallpaper colors " + wallpaperColors);
@@ -422,13 +332,13 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
 
     private void clearMeasurement() {
         if (passActive) finishPass();
-        samples.clear(); passes.clear(); wallCache.clear(); manualWalls.clear(); pendingCorner = null;
+        samples.clear(); passes.clear(); wallCache.clear(); manualRooms.clear(); pendingRoomCorners.clear(); autoRooms.set(new ArrayList<>()); rawArWalls.set(new ArrayList<>()); suppressedAutoRooms.clear();
         mapView.clearSelection();
         lastRssi = Integer.MIN_VALUE;
         wallSegments.set(new ArrayList<>()); mergedWalls.set(new ArrayList<>());
         firstAnchor = null; passActive = false; sampleCount = 0;
         wallAngleSet = false; mapWallAngle = 0; mapReady = false;
-        manualWallAngleSet = false; manualWallAngle = 0;
+        refreshRoomDisplay();
         poseInitialized = false; jumpPending = false; poseOffsetX = poseOffsetZ = 0;
         lastGoodPose.set(null); lastGoodPoseAtMs = 0;
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -699,7 +609,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             mapRightZ = -mapForwardX;
             mapReady = true;
         }
-        pendingCorner = null;
+        pendingRoomCorners.clear();
         passActive = true;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         updateComposeState();
@@ -711,7 +621,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     private void finishPass() {
         if (!passActive) return;
         passActive = false;
-        pendingCorner = null;
+        pendingRoomCorners.clear();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         passes.add(new Pass(sampleCount));
         saveHistoryEntry();
@@ -734,6 +644,11 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         float x = dx * mapRightX + dz * mapRightZ;
         float y = dx * mapForwardX + dz * mapForwardZ;
         samples.add(new Sample(x, y, rssi, now, passes.size()));
+        if(!autoRooms.get().isEmpty()||!manualRooms.isEmpty()){
+            for(Room room:autoRooms.get())detectRoomDoorways(room,samples);
+            synchronized(manualRooms){for(Room room:manualRooms)detectRoomDoorways(room,samples);}
+            refreshRoomDisplay();
+        }
         mapView.postInvalidate();
         sampleCount++;
         runOnUiThread(() -> {
@@ -961,6 +876,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 points[i][1] = dx * mapForwardX + dz * mapForwardZ;
             }
 
+            if(showDebugInfo){List<MergedWall> raw=new ArrayList<>(rawArWalls.get());for(int i=0;i<count;i++){int n=(i+1)%count;raw.add(new MergedWall(points[i][0],points[i][1],points[n][0],points[n][1],0));}while(raw.size()>3000)raw.remove(0);rawArWalls.set(raw);}
             for (int i = 0; i < count; i++) {
                 int next = (i + 1) % count;
                 WallSegment segment = new WallSegment(points[i][0], points[i][1],
@@ -989,12 +905,11 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             display.add(new MergedWall(wall.x1, wall.y1, wall.x2, wall.y2, wall.support));
         }
         appendCornerExtensions(current, display);
-        display.addAll(manualWalls);
         trimCornerTails(display);
         removeDuplicateWalls(display);
-        applyDoorOpenings(display, samples);
+        autoRooms.set(findAutoRooms(current));
+        refreshRoomDisplay();
         wallSegments.set(current);
-        mergedWalls.set(display);
         mapView.postInvalidate();
     }
 
@@ -1289,6 +1204,9 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         walls.addAll(result);
     }
 
+    private static class Doorway { final int edge; final float position,width; Doorway(int e,float p,float w){edge=e;position=p;width=w;} }
+    private static class RoomLine { final double offset; final List<double[]> intervals=new ArrayList<>(); RoomLine(double o){offset=o;} }
+    private static class Room { final float[] x,y; final List<Doorway> doors=new ArrayList<>(); Room(float[] x,float[] y){this.x=x;this.y=y;} List<Doorway> doorsForEdge(int e){List<Doorway> r=new ArrayList<>();for(Doorway d:doors)if(d.edge==e)r.add(d);return r;} }
     private static class MergedWall {
         final float x1, y1, x2, y2;
         final int support;
@@ -1572,6 +1490,8 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             boolean historyMode = historyItem != null;
             List<Sample> drawSamples = new ArrayList<>();
             List<MergedWall> drawWalls = new ArrayList<>();
+            List<Room> drawRooms = new ArrayList<>();
+            List<MergedWall> debugWalls = new ArrayList<>();
             float drawAngle = mapWallAngle;
             if (historyMode) {
                 JSONArray points = historyItem.optJSONArray("samples");
@@ -1592,7 +1512,8 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 drawAngle = (float)historyItem.optDouble("wallAngle");
             } else {
                 drawSamples.addAll(samples);
-                drawWalls.addAll(mergedWalls.get());
+                drawRooms.addAll(autoRooms.get()); synchronized(manualRooms){drawRooms.addAll(manualRooms);}
+                if(showDebugInfo)debugWalls.addAll(rawArWalls.get());
             }
             boolean showHint = !historyMode && samples.isEmpty() && !passActive;
 
@@ -1601,6 +1522,12 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
                 minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
             }
+            for (Room room : drawRooms) for (int i = 0; i < 4; i++) {
+                minX = Math.min(minX, room.x[i]); maxX = Math.max(maxX, room.x[i]);
+                minY = Math.min(minY, room.y[i]); maxY = Math.max(maxY, room.y[i]);
+            }
+            for(Room room:drawRooms)for(int i=0;i<4;i++){minX=Math.min(minX,room.x[i]);maxX=Math.max(maxX,room.x[i]);minY=Math.min(minY,room.y[i]);maxY=Math.max(maxY,room.y[i]);}
+            for(Room room:drawRooms)for(int i=0;i<4;i++){minX=Math.min(minX,room.x[i]);maxX=Math.max(maxX,room.x[i]);minY=Math.min(minY,room.y[i]);maxY=Math.max(maxY,room.y[i]);}
             for (MergedWall wall : drawWalls) {
                 minX = Math.min(minX, Math.min(wall.x1, wall.x2));
                 maxX = Math.max(maxX, Math.max(wall.x1, wall.x2));
@@ -1633,11 +1560,9 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             }
 
             paint.setStrokeCap(Paint.Cap.SQUARE);
-            for (MergedWall wall : drawWalls) {
-                paint.setColor(wall.support == 0 ? 0xffb8e6c4 : 0xff78939d);
-                paint.setStrokeWidth(0.18f);
-                canvas.drawLine(wall.x1, wall.y1, wall.x2, wall.y2, paint);
-            }
+            if(historyMode){for(MergedWall wall:drawWalls){paint.setColor(wall.support==0?0xffb8e6c4:0xff78939d);paint.setStrokeWidth(.18f);canvas.drawLine(wall.x1,wall.y1,wall.x2,wall.y2,paint);}}
+            else{if(showDebugInfo){paint.setColor(0xff87939a);paint.setStrokeWidth(.035f);paint.setStyle(Paint.Style.STROKE);paint.setPathEffect(new android.graphics.DashPathEffect(new float[]{.12f,.10f},0));for(MergedWall debugWall:debugWalls)canvas.drawLine(debugWall.x1,debugWall.y1,debugWall.x2,debugWall.y2,paint);paint.setPathEffect(null);paint.setStyle(Paint.Style.FILL);}
+                for(Room room:drawRooms)for(int e=0;e<4;e++){float ax=room.x[e],ay=room.y[e],dx=room.x[(e+1)%4]-ax,dy=room.y[(e+1)%4]-ay,len=(float)Math.hypot(dx,dy),cursor=0;List<Doorway> doors=room.doorsForEdge(e);doors.sort((p,q)->Float.compare(p.position,q.position));paint.setColor(0xffb8e6c4);paint.setStrokeWidth(.18f);for(Doorway d:doors){float lo=Math.max(cursor,d.position-d.width/2),hi=Math.min(len,d.position+d.width/2);if(lo>cursor+.08f)canvas.drawLine(ax+dx*cursor/len,ay+dy*cursor/len,ax+dx*lo/len,ay+dy*lo/len,paint);cursor=Math.max(cursor,hi);}if(len>cursor+.08f)canvas.drawLine(ax+dx*cursor/len,ay+dy*cursor/len,ax+dx,ay+dy,paint);}}
 
             Sample previous = null;
             for (int i = 0; i < drawSamples.size(); i++) {
@@ -1668,25 +1593,9 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 paint.setTextSize(dp(10) / scale);
                 canvas.drawText("AP", dp(9) / scale, -dp(7) / scale, paint);
             }
-            if (passActive && pendingCorner != null && !historyMode) {
-                paint.setColor(0xffffc247);
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(dp(2) / scale);
-                canvas.drawCircle(pendingCorner.x, pendingCorner.y, dp(9) / scale, paint);
-                paint.setStyle(Paint.Style.FILL);
-            }
+            if(passActive&&!pendingRoomCorners.isEmpty()&&!historyMode){paint.setColor(0xffffc247);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(2)/scale);for(CornerMark c:pendingRoomCorners)canvas.drawCircle(c.x,c.y,dp(9)/scale,paint);paint.setStyle(Paint.Style.FILL);}
             canvas.restore();
-            if (showHint) {
-                paint.setColor(0xdde8f0f2);
-                paint.setTextSize(dp(12));
-                paint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-                paint.setTextAlign(Paint.Align.CENTER);
-                canvas.drawText("Стены помещения отображаются автоматически.", w * 0.5f, h - dp(48), paint);
-                String second = "Вы можете добавлять их вручную кнопкой ∟";
-                canvas.drawText(second, w * 0.5f, h - dp(25), paint);
-                paint.setTextAlign(Paint.Align.LEFT);
-                paint.setTypeface(Typeface.DEFAULT);
-            }
+            if(showHint){paint.setColor(0xeef0f4f5);paint.setTextSize(dp(18));paint.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));paint.setTextAlign(Paint.Align.CENTER);canvas.drawText("Встаньте у точки доступа…",w*.5f,h*.5f,paint);paint.setTextAlign(Paint.Align.LEFT);paint.setTypeface(Typeface.DEFAULT);}
         }
     }
 }

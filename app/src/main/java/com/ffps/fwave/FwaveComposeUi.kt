@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material3.*
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
@@ -47,13 +48,15 @@ class FwaveUiState(initialCornerExtension: Float, initialWallpaperColors: Boolea
         private set
     var running by mutableStateOf(false)
         private set
-    var cornerSecondPointPending by mutableStateOf(false)
+    var manualCornerCount by mutableIntStateOf(0)
         private set
     var hasData by mutableStateOf(false)
         private set
     var cornerExtension by mutableFloatStateOf(initialCornerExtension)
         private set
     var wallpaperColors by mutableStateOf(initialWallpaperColors)
+        private set
+    var showDebugInfo by mutableStateOf(false)
         private set
     var logText by mutableStateOf("Журнал пока пуст.")
         private set
@@ -69,10 +72,11 @@ class FwaveUiState(initialCornerExtension: Float, initialWallpaperColors: Boolea
         running = isRunning
         hasData = hasMeasurement
     }
-    fun updateCornerSecondPointPending(value: Boolean) { cornerSecondPointPending = value }
-    fun setSettings(extension: Float, dynamicColors: Boolean) {
+    fun updateManualCornerCount(value: Int) { manualCornerCount = value }
+    fun setSettings(extension: Float, dynamicColors: Boolean, debugInfo: Boolean) {
         cornerExtension = extension
         wallpaperColors = dynamicColors
+        showDebugInfo = debugInfo
     }
     fun updateLogText(value: String) { logText = value }
     fun updateUpdateChecking(value: Boolean) { updateChecking = value }
@@ -258,6 +262,9 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                             modifier = Modifier.fillMaxWidth().height(76.dp),
                             contentAlignment = Alignment.Center
                         ) {
+                            FilledTonalIconButton(onClick = { activity.undoRoomFromCompose() }, modifier = Modifier.align(Alignment.CenterStart).padding(start = 16.dp).size(52.dp)) {
+                                Icon(Icons.Default.Undo, contentDescription = "Отменить построение или удалить комнату")
+                            }
                             Button(
                                 onClick = { activity.onStartStopFromCompose() },
                                 modifier = Modifier.width(180.dp).height(52.dp),
@@ -272,7 +279,7 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     CornerMarkGlyph(Modifier.size(25.dp), MaterialTheme.colorScheme.onSecondaryContainer)
-                                    if (state.cornerSecondPointPending) {
+                                    if (state.manualCornerCount > 0) {
                                         Surface(
                                             modifier = Modifier.align(Alignment.TopEnd).size(17.dp),
                                             shape = RoundedCornerShape(50),
@@ -280,7 +287,7 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                                             contentColor = MaterialTheme.colorScheme.onError
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
-                                                Text("2", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                                Text((state.manualCornerCount + 1).toString(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                                             }
                                         }
                                     }
@@ -478,7 +485,7 @@ private fun SettingsDialog(activity: MainActivity, state: FwaveUiState) {
                     value = state.cornerExtension,
                     onValueChange = {
                         activity.saveSettingsFromCompose(
-                            (it * 10f).roundToInt() / 10f, state.wallpaperColors
+                            (it * 10f).roundToInt() / 10f, state.wallpaperColors, state.showDebugInfo
                         )
                     },
                     valueRange = 0.5f..2.5f,
@@ -497,9 +504,17 @@ private fun SettingsDialog(activity: MainActivity, state: FwaveUiState) {
                     Switch(
                         checked = state.wallpaperColors,
                         onCheckedChange = {
-                            activity.saveSettingsFromCompose(state.cornerExtension, it)
+                            activity.saveSettingsFromCompose(state.cornerExtension, it, state.showDebugInfo)
                         }
                     )
+                }
+                HorizontalDivider(Modifier.padding(vertical = 16.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Показывать отладочную информацию", style = MaterialTheme.typography.bodyLarge)
+                        Text("Сырые данные AR — тонкие серые пунктирные линии на карте", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = state.showDebugInfo, onCheckedChange = { activity.saveSettingsFromCompose(state.cornerExtension, state.wallpaperColors, it) })
                 }
                 Spacer(Modifier.weight(1f))
             }
