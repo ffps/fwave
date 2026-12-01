@@ -279,7 +279,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 float m0=(float)Math.hypot(p.x-before.x,p.y-before.y);
                 float m1=(float)Math.hypot(q.x-p.x,q.y-p.y);
                 float m2=(float)Math.hypot(after.x-q.x,after.y-q.y);
-                if(m0<.04f||m1<.08f||m2<.04f||m0>1.5f||m1>1.5f||m2>1.5f)continue;
+                if(m1<.08f||m0>1.5f||m1>1.5f||m2>1.5f)continue;
                 float sideBefore=((before.x-ax)*wy-(before.y-ay)*wx)/len;
                 float sideP=((p.x-ax)*wy-(p.y-ay)*wx)/len;
                 float sideQ=((q.x-ax)*wy-(q.y-ay)*wx)/len;
