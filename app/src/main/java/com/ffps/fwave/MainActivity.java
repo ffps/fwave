@@ -1516,7 +1516,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                         float midX = (event.getX(0) + event.getX(1)) * .5f;
                         float midY = (event.getY(0) + event.getY(1)) * .5f;
                         if (!followTrajectory) {
-                            userRotation += delta;
+                            userRotation -= delta;
                             panX += midX - lastGestureMidX;
                             panY += midY - lastGestureMidY;
                         }
@@ -1547,7 +1547,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                     return true;
                 case MotionEvent.ACTION_UP:
                     if (dragging && !touchMoved && !scaleDetector.isInProgress()) {
-                        if (event.getX() <= dp(58) && event.getY() <= dp(58)) {
+                        if (historyItem == null && event.getX() <= dp(58) && event.getY() <= dp(58)) {
                             followTrajectory = !followTrajectory;
                             preferences.edit().putBoolean("follow_trajectory", followTrajectory).apply();
                             if (followTrajectory) { panX = panY = 0f; userRotation = 0f; }
@@ -1776,7 +1776,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             if(passActive&&!pendingRoomCorners.isEmpty()&&!historyMode){paint.setColor(0xffffc247);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(2)/scale);for(CornerMark c:pendingRoomCorners)canvas.drawCircle(c.x,c.y,dp(9)/scale,paint);paint.setStyle(Paint.Style.FILL);}
             if(passActive && pendingRoomCorners.size() == 2 && !historyMode) drawPendingRoomDraft(canvas, scale);
             canvas.restore();
-            drawFollowButton(canvas, w, h);
+            if (!historyMode) drawFollowButton(canvas, w, h);
             if(showHint){String[] lines={"Встаньте у точки доступа.","Нажмите СТАРТ.","Телефон держите вертикально.","Двигайтесь медленно."};paint.setColor(0xeef0f4f5);paint.setTextSize(dp(18));paint.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));paint.setTextAlign(Paint.Align.CENTER);float lineHeight=dp(25);float y=h*.5f-(lines.length-1)*lineHeight*.5f;for(String line:lines){canvas.drawText(line,w*.5f,y,paint);y+=lineHeight;}paint.setTextAlign(Paint.Align.LEFT);paint.setTypeface(Typeface.DEFAULT);}
         }
 
@@ -1820,7 +1820,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             canvas.drawCircle(cx, cy, radius, paint);
             paint.setColor(followTrajectory ? 0xff10252b : Color.WHITE);
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(dp(1.8f));
+            paint.setStrokeWidth(dp(2));
             canvas.drawCircle(cx, cy, dp(13), paint);
             paint.setStyle(Paint.Style.FILL);
             android.graphics.Path arrow = new android.graphics.Path();
