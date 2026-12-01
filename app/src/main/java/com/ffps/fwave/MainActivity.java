@@ -107,7 +107,8 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     private final AtomicReference<PoseData> latestPose = new AtomicReference<>();
     private final List<Sample> samples = new ArrayList<>();
     private final List<Pass> passes = new ArrayList<>();
-    private final List<CornerMark> manualCornerMarks = new ArrayList<>();
+    private final List<MergedWall> manualWalls = new ArrayList<>();
+    private CornerMark pendingCorner;
     private PoseData firstAnchor;
     private float mapForwardX, mapForwardZ;
     private float mapRightX, mapRightZ;
@@ -215,6 +216,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         uiState.setMeasurement(rssi, stats, passActive,
                 !samples.isEmpty() || !passes.isEmpty() || !wallCache.isEmpty());
         uiState.setSettings(cornerExtension, wallpaperColors);
+        uiState.updateCornerSecondPointPending(pendingCorner != null);
     }
 
     public void onStartStopFromCompose() { if (passActive) finishPass(); else setAnchor(); }
@@ -230,20 +232,63 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         float dz = pose.z - firstAnchor.z;
         float x = dx * mapRightX + dz * mapRightZ;
         float y = dx * mapForwardX + dz * mapForwardZ;
-        for (CornerMark mark : manualCornerMarks) {
-            if (Math.hypot(mark.x - x, mark.y - y) < 0.30) {
-                mark.x = x;
-                mark.y = y;
-                mapView.postInvalidate();
-                logEvent(String.format(Locale.US, "Положение угла уточнено: %.2f, %.2f м", x, y));
-                Toast.makeText(this, "Угол отмечен", Toast.LENGTH_SHORT).show();
-                return;
-            }
+        float forwardX = pose.forwardX * mapRightX + pose.forwardZ * mapRightZ;
+        float forwardY = pose.forwardX * mapForwardX + pose.forwardZ * mapForwardZ;
+        float forwardLength = (float)Math.hypot(forwardX, forwardY);
+        if (forwardLength > 0.01f) {
+            forwardX /= forwardLength;
+            forwardY /= forwardLength;
         }
-        manualCornerMarks.add(new CornerMark(x, y));
+
+        if (pendingCorner == null) {
+            pendingCorner = new CornerMark(x, y, forwardX, forwardY);
+            updateComposeState();
+            mapView.postInvalidate();
+            logEvent(String.format(Locale.US, "Первый угол стены отмечен: %.2f, %.2f м", x, y));
+            Toast.makeText(this, "Отметьте второй угол стены", Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        float distance = (float)Math.hypot(x - pendingCorner.x, y - pendingCorner.y);
+        if (distance < 0.35f) {
+            logEvent("Ручное построение стены отменено: второй угол слишком близко к первому");
+            pendingCorner = null;
+            updateComposeState();
+            mapView.postInvalidate();
+            Toast.makeText(this, "Построение стены отменено", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        float nx = -(y - pendingCorner.y) / distance;
+        float ny = (x - pendingCorner.x) / distance;
+        float facingX = pendingCorner.forwardX + forwardX;
+        float facingY = pendingCorner.forwardY + forwardY;
+        float facingLength = (float)Math.hypot(facingX, facingY);
+        if (facingLength > 0.15f) {
+            facingX /= facingLength;
+            facingY /= facingLength;
+        } else {
+            facingX = -((pendingCorner.x + x) * 0.5f);
+            facingY = -((pendingCorner.y + y) * 0.5f);
+            facingLength = (float)Math.hypot(facingX, facingY);
+            if (facingLength > 0.01f) { facingX /= facingLength; facingY /= facingLength; }
+        }
+        if (nx * facingX + ny * facingY < 0f) { nx = -nx; ny = -ny; }
+        // The phone is normally held a short distance inside the room from the wall.
+        float offset = 0.12f;
+        float ox = nx * offset, oy = ny * offset;
+        MergedWall wall = new MergedWall(
+                pendingCorner.x + ox, pendingCorner.y + oy,
+                x + ox, y + oy, 0);
+        manualWalls.add(wall);
+        List<MergedWall> display = new ArrayList<>(mergedWalls.get());
+        display.add(wall);
+        mergedWalls.set(display);
+        logEvent(String.format(Locale.US, "Ручная стена добавлена: длина %.2f м, смещение %.2f м", distance, offset));
+        pendingCorner = null;
+        updateComposeState();
         mapView.postInvalidate();
-        logEvent(String.format(Locale.US, "Угол отмечен: %.2f, %.2f м", x, y));
-        Toast.makeText(this, "Угол отмечен", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "Стена добавлена", Toast.LENGTH_SHORT).show();
     }
 
     public void clearMeasurementFromCompose() { clearMeasurement(); }
@@ -303,7 +348,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
 
     private void clearMeasurement() {
         if (passActive) finishPass();
-        samples.clear(); passes.clear(); wallCache.clear(); manualCornerMarks.clear();
+        samples.clear(); passes.clear(); wallCache.clear(); manualWalls.clear(); pendingCorner = null;
         mapView.clearSelection();
         lastRssi = Integer.MIN_VALUE;
         wallSegments.set(new ArrayList<>()); mergedWalls.set(new ArrayList<>());
@@ -409,14 +454,6 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             JSONArray ws = new JSONArray();
             for (MergedWall w : mergedWalls.get()) { JSONObject o=new JSONObject(); o.put("x1",roundExportCoordinate(w.x1)); o.put("y1",roundExportCoordinate(w.y1)); o.put("x2",roundExportCoordinate(w.x2)); o.put("y2",roundExportCoordinate(w.y2)); o.put("support",w.support); ws.put(o); }
             item.put("walls", ws);
-            JSONArray marks = new JSONArray();
-            for (CornerMark mark : manualCornerMarks) {
-                JSONObject o = new JSONObject();
-                o.put("x", roundExportCoordinate(mark.x));
-                o.put("y", roundExportCoordinate(mark.y));
-                marks.put(o);
-            }
-            item.put("cornerMarks", marks);
             item.put("wallAngle", mapWallAngle);
             return item;
         } catch (Exception e) { logEvent("Ошибка формирования snapshot: " + e); return null; }
@@ -869,6 +906,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             display.add(new MergedWall(wall.x1, wall.y1, wall.x2, wall.y2, wall.support));
         }
         appendCornerExtensions(current, display);
+        display.addAll(manualWalls);
         trimCornerTails(display);
         removeDuplicateWalls(display);
         applyDoorOpenings(display, samples);
@@ -947,9 +985,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 double distanceB = Math.min(Math.abs(atB - bLo), Math.abs(atB - bHi));
                 double cornerX = ux * atA + vx * offsetA;
                 double cornerY = uy * atA + vy * offsetA;
-                boolean manuallyConfirmed = isNearManualCornerMark(cornerX, cornerY);
-                double allowedExtension = manuallyConfirmed ? Math.max(maxExtension, 2.0) : maxExtension;
-                if (distanceA > allowedExtension || distanceB > allowedExtension) continue;
+                if (distanceA > maxExtension || distanceB > maxExtension) continue;
 
                 // Extend only from a nearby endpoint; never bridge a long missing wall.
                 if (atA < aLo - 0.05) {
@@ -964,15 +1000,6 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 }
             }
         }
-    }
-
-    // A manual mark confirms the nearby intersection; the phone may stand slightly
-    // inside the room, so the tolerance deliberately allows a small position offset.
-    private boolean isNearManualCornerMark(double x, double y) {
-        for (CornerMark mark : manualCornerMarks) {
-            if (Math.hypot(mark.x - x, mark.y - y) <= 0.55) return true;
-        }
-        return false;
     }
 
     // Remove short overhangs where a perpendicular wall clearly forms the corner.
@@ -1314,8 +1341,10 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         }
     }
     private static class CornerMark {
-        float x, y;
-        CornerMark(float x, float y) { this.x = x; this.y = y; }
+        final float x, y, forwardX, forwardY;
+        CornerMark(float x, float y, float forwardX, float forwardY) {
+            this.x = x; this.y = y; this.forwardX = forwardX; this.forwardY = forwardY;
+        }
     }
     private static class Sample {
         float x, y; final int rssi; final long time; final int passIndex;
@@ -1556,17 +1585,32 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 paint.setTextSize(dp(10) / scale);
                 canvas.drawText("AP", dp(9) / scale, -dp(7) / scale, paint);
             }
+            if (passActive && pendingCorner != null && !historyMode) {
+                paint.setColor(0xffffc247);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(dp(2) / scale);
+                canvas.drawCircle(pendingCorner.x, pendingCorner.y, dp(9) / scale, paint);
+                paint.setStyle(Paint.Style.FILL);
+            }
             canvas.restore();
             if (showHint) {
-                String[] lines = {"Встаньте у точки доступа.", "Нажмите СТАРТ.", "Телефон держите вертикально.", "Двигайтесь медленно."};
-                paint.setColor(0xbfe8f0f2);
-                paint.setTextSize(dp(15));
+                paint.setColor(0xdde8f0f2);
+                paint.setTextSize(dp(12));
                 paint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
                 paint.setTextAlign(Paint.Align.CENTER);
-                float lineHeight = dp(27);
-                float startY = h * 0.5f - lineHeight;
-                for (int i = 0; i < lines.length; i++)
-                    canvas.drawText(lines[i], w * 0.5f, startY + i * lineHeight, paint);
+                canvas.drawText("Стены помещения отображаются автоматически.", w * 0.5f, h - dp(48), paint);
+                String second = "Вы можете добавлять их вручную кнопкой";
+                float textWidth = paint.measureText(second);
+                float startX = (w - textWidth - dp(18)) * 0.5f;
+                canvas.drawText(second, startX, h - dp(25), paint);
+                float gx = startX + textWidth + dp(5);
+                float gy = h - dp(37);
+                paint.setColor(0xff80cbc4);
+                paint.setStrokeWidth(dp(2));
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                canvas.drawLine(gx, gy - dp(7), gx, gy + dp(7), paint);
+                canvas.drawLine(gx, gy + dp(7), gx + dp(12), gy + dp(7), paint);
+                paint.setStrokeCap(Paint.Cap.SQUARE);
                 paint.setTextAlign(Paint.Align.LEFT);
                 paint.setTypeface(Typeface.DEFAULT);
             }

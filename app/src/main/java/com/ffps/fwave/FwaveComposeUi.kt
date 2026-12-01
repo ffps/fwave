@@ -47,6 +47,8 @@ class FwaveUiState(initialCornerExtension: Float, initialWallpaperColors: Boolea
         private set
     var running by mutableStateOf(false)
         private set
+    var cornerSecondPointPending by mutableStateOf(false)
+        private set
     var hasData by mutableStateOf(false)
         private set
     var cornerExtension by mutableFloatStateOf(initialCornerExtension)
@@ -67,6 +69,7 @@ class FwaveUiState(initialCornerExtension: Float, initialWallpaperColors: Boolea
         running = isRunning
         hasData = hasMeasurement
     }
+    fun updateCornerSecondPointPending(value: Boolean) { cornerSecondPointPending = value }
     fun setSettings(extension: Float, dynamicColors: Boolean) {
         cornerExtension = extension
         wallpaperColors = dynamicColors
@@ -251,10 +254,9 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                     }
                 } else {
                     if (state.running) {
-                        Row(
+                        Box(
                             modifier = Modifier.fillMaxWidth().height(76.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
+                            contentAlignment = Alignment.Center
                         ) {
                             Button(
                                 onClick = { activity.onStartStopFromCompose() },
@@ -264,19 +266,31 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                             ) {
                                 Text("СТОП", fontWeight = FontWeight.Bold)
                             }
-                            Spacer(Modifier.width(12.dp))
                             FilledTonalIconButton(
                                 onClick = { activity.markCornerFromCompose() },
-                                modifier = Modifier.size(52.dp)
+                                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 16.dp).size(52.dp)
                             ) {
-                                CornerMarkGlyph(Modifier.size(25.dp), MaterialTheme.colorScheme.onSecondaryContainer)
+                                Box(contentAlignment = Alignment.Center) {
+                                    CornerMarkGlyph(Modifier.size(25.dp), MaterialTheme.colorScheme.onSecondaryContainer)
+                                    if (state.cornerSecondPointPending) {
+                                        Surface(
+                                            modifier = Modifier.align(Alignment.TopEnd).size(17.dp),
+                                            shape = RoundedCornerShape(50),
+                                            color = MaterialTheme.colorScheme.error,
+                                            contentColor = MaterialTheme.colorScheme.onError
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text("2", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     } else {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().height(112.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
+                        Box(
+                            modifier = Modifier.fillMaxWidth().height(76.dp),
+                            contentAlignment = Alignment.Center
                         ) {
                             Button(
                                 onClick = { activity.onStartStopFromCompose() },
@@ -285,23 +299,6 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                                 shape = RoundedCornerShape(26.dp)
                             ) {
                                 Text("СТАРТ", fontWeight = FontWeight.Bold)
-                            }
-                            Spacer(Modifier.height(5.dp))
-                            Text(
-                                "Для улучшения обнаружения стен нажимайте на кнопку",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                maxLines = 1
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    "когда телефон в углу помещения",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                CornerMarkGlyph(Modifier.size(13.dp), MaterialTheme.colorScheme.primary)
                             }
                         }
                     }
