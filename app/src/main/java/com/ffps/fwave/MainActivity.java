@@ -722,7 +722,8 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         float dt = timestampNs > rawPoseTimestampNs
                 ? Math.min(0.5f, (timestampNs - rawPoseTimestampNs) / 1_000_000_000f)
                 : 1f / 30f;
-        float limit = Math.max(0.30f, 2.8f * dt + 0.10f);
+        // At 30 FPS this is roughly a 3 m/s maximum pose step, not a 9 m/s allowance.
+        float limit = Math.max(0.08f, 2.0f * dt + 0.04f);
 
         if (jumpPending) {
             float fromOrigin = (float)Math.hypot(x - jumpOriginX, z - jumpOriginZ);
@@ -735,7 +736,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 rawPoseZ = z;
                 stablePoseX = x + poseOffsetX;
                 stablePoseZ = z + poseOffsetZ;
-            } else if (fromCandidate <= Math.max(0.22f, 2.8f * dt + 0.08f)) {
+            } else if (fromCandidate <= Math.max(0.10f, 2.5f * dt + 0.04f)) {
                 jumpLastX = x;
                 jumpLastZ = z;
                 jumpFrames++;
@@ -770,11 +771,12 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             }
         }
         rawPoseTimestampNs = timestampNs;
-        latestPose.set(new PoseData(stablePoseX, stablePoseZ, forwardX, forwardZ, true));
+        // Do not sample or map planes while a coordinate-origin jump is being resolved.
+        latestPose.set(new PoseData(stablePoseX, stablePoseZ, forwardX, forwardZ, !jumpPending));
     }
 
     private void updateWallPlanes(Frame frame) {
-        if (!mapReady || session == null) return;
+        if (!mapReady || session == null || jumpPending) return;
         long timestamp = frame.getTimestamp();
         if (timestamp - lastPlaneUpdateNs < 100_000_000L) return;
         lastPlaneUpdateNs = timestamp;
@@ -820,13 +822,18 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             String first = wallCache.keySet().iterator().next();
             wallCache.remove(first);
         }
-        List<WallSegment> current = new ArrayList<>(wallCache.values());
+        List<WallSegment> current = new ArrayList<>();
         List<MergedWall> display = new ArrayList<>();
-        for (WallSegment wall : current) {
+        for (WallSegment wall : wallCache.values()) {
+            // A wall must be observed repeatedly before it becomes part of the room outline.
+            if (wall.support < 2) continue;
+            current.add(wall);
             display.add(new MergedWall(wall.x1, wall.y1, wall.x2, wall.y2, wall.support));
         }
         appendCornerExtensions(current, display);
         trimCornerTails(display);
+        removeDuplicateWalls(display);
+        applyDoorOpenings(display, samples);
         wallSegments.set(current);
         mergedWalls.set(display);
         mapView.postInvalidate();
@@ -992,13 +999,116 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     private void addCornerPiece(List<MergedWall> display, List<WallSegment> walls,
                                 double from, double to, double ux, double uy,
                                 double nx, double ny, double offset) {
-        if (Math.abs(to - from) < 0.08) return;
+        // Do not synthesize short closures: they create impossible sub-metre rooms.
+        if (Math.abs(to - from) < 1.0) return;
         float x1 = (float)(ux * from + nx * offset);
         float y1 = (float)(uy * from + ny * offset);
         float x2 = (float)(ux * to + nx * offset);
         float y2 = (float)(uy * to + ny * offset);
         display.add(new MergedWall(x1, y1, x2, y2, 0));
         walls.add(new WallSegment(x1, y1, x2, y2));
+    }
+
+    // Collapse nearly coincident collinear fragments before rendering.
+    private void removeDuplicateWalls(List<MergedWall> walls) {
+        for (int i = 0; i < walls.size(); i++) {
+            MergedWall a = walls.get(i);
+            double adx = a.x2 - a.x1, ady = a.y2 - a.y1;
+            double alen = Math.hypot(adx, ady);
+            if (alen < 0.05) { walls.remove(i--); continue; }
+            double ux = adx / alen, uy = ady / alen;
+            for (int j = i + 1; j < walls.size(); j++) {
+                MergedWall b = walls.get(j);
+                double bdx = b.x2 - b.x1, bdy = b.y2 - b.y1;
+                double blen = Math.hypot(bdx, bdy);
+                if (blen < 0.05) { walls.remove(j--); continue; }
+                double cross = ux * bdy / blen - uy * bdx / blen;
+                if (Math.abs(cross) > 0.08) continue;
+                double offset = Math.abs(ux * (b.y1 - a.y1) - uy * (b.x1 - a.x1));
+                if (offset > 0.22) continue;
+                double b1 = (b.x1 - a.x1) * ux + (b.y1 - a.y1) * uy;
+                double b2 = (b.x2 - a.x1) * ux + (b.y2 - a.y1) * uy;
+                double lo = Math.min(b1, b2), hi = Math.max(b1, b2);
+                if (Math.min(alen, hi) - Math.max(0.0, lo) < 0.20) continue;
+                double start = Math.min(0.0, lo), end = Math.max(alen, hi);
+                int support = Math.max(a.support, b.support);
+                a = new MergedWall((float)(a.x1 + ux * start), (float)(a.y1 + uy * start),
+                        (float)(a.x1 + ux * end), (float)(a.y1 + uy * end), support);
+                walls.set(i, a);
+                walls.remove(j--);
+                adx = a.x2 - a.x1; ady = a.y2 - a.y1;
+                alen = Math.hypot(adx, ady);
+                ux = adx / alen; uy = ady / alen;
+            }
+        }
+    }
+
+    // A measured route crossing a detected wall is evidence of a doorway.
+    // Remove a 0.6 m opening centred on each crossing.
+    private void applyDoorOpenings(List<MergedWall> walls, List<Sample> route) {
+        if (route.size() < 2 || walls.isEmpty()) return;
+        List<MergedWall> result = new ArrayList<>();
+        for (MergedWall wall : walls) {
+            double wx = wall.x2 - wall.x1, wy = wall.y2 - wall.y1;
+            double length = Math.hypot(wx, wy);
+            if (length < 0.65) { result.add(wall); continue; }
+            List<Float> crossings = new ArrayList<>();
+            for (int i = 1; i < route.size(); i++) {
+                Sample p = route.get(i - 1), q = route.get(i);
+                if (p.passIndex != q.passIndex) continue;
+                double rx = q.x - p.x, ry = q.y - p.y;
+                double denominator = rx * wy - ry * wx;
+                if (Math.abs(denominator) < 1e-7) continue;
+                double ax = wall.x1 - p.x, ay = wall.y1 - p.y;
+                double t = (ax * wy - ay * wx) / denominator;
+                double u = (ax * ry - ay * rx) / denominator;
+                if (t >= 0.0 && t <= 1.0 && u >= 0.03 && u <= 0.97
+                        && Math.hypot(rx, ry) >= 0.08) {
+                    crossings.add((float)(u * length));
+                }
+            }
+            if (crossings.isEmpty()) { result.add(wall); continue; }
+            crossings.sort(Float::compare);
+            List<Float> centres = new ArrayList<>();
+            float sum = crossings.get(0);
+            int count = 1;
+            float previous = crossings.get(0);
+            for (int i = 1; i < crossings.size(); i++) {
+                float value = crossings.get(i);
+                if (value - previous <= 0.60f) {
+                    sum += value;
+                    count++;
+                } else {
+                    centres.add(sum / count);
+                    sum = value;
+                    count = 1;
+                }
+                previous = value;
+            }
+            centres.add(sum / count);
+
+            float cursor = 0f;
+            for (float centre : centres) {
+                float gapStart = Math.max(0f, centre - 0.30f);
+                float gapEnd = Math.min((float)length, centre + 0.30f);
+                if (gapStart - cursor >= 0.12f) {
+                    result.add(new MergedWall(
+                            (float)(wall.x1 + wx * cursor / length),
+                            (float)(wall.y1 + wy * cursor / length),
+                            (float)(wall.x1 + wx * gapStart / length),
+                            (float)(wall.y1 + wy * gapStart / length), wall.support));
+                }
+                cursor = Math.max(cursor, gapEnd);
+            }
+            if (length - cursor >= 0.12f) {
+                result.add(new MergedWall(
+                        (float)(wall.x1 + wx * cursor / length),
+                        (float)(wall.y1 + wy * cursor / length),
+                        wall.x2, wall.y2, wall.support));
+            }
+        }
+        walls.clear();
+        walls.addAll(result);
     }
 
     private static class MergedWall {
