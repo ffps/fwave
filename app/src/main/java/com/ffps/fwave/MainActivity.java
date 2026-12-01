@@ -309,7 +309,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             }
             float bestDistance = 0.80f;
             for (MergedWall old : manualWalls) {
-                float d1 = (float)Math.hypot(startX - old.x1, startY - old.y1);
+                float d1 = (float)Math.hypot(pendingCorner.x - old.x1, pendingCorner.y - old.y1);
                 if (d1 < bestDistance) {
                     bestDistance = d1;
                     startX = old.x1; startY = old.y1;
@@ -318,18 +318,6 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 float d2 = (float)Math.hypot(pendingCorner.x - old.x2, pendingCorner.y - old.y2);
                 if (d2 < bestDistance) {
                     bestDistance = d2;
-                    startX = old.x2; startY = old.y2;
-                    snappedToExistingCorner = true;
-                }
-                float d3 = (float)Math.hypot(pendingCorner.x - old.x1, pendingCorner.y - old.y1);
-                if (d3 < bestDistance) {
-                    bestDistance = d3;
-                    startX = old.x1; startY = old.y1;
-                    snappedToExistingCorner = true;
-                }
-                float d4 = (float)Math.hypot(pendingCorner.x - old.x2, pendingCorner.y - old.y2);
-                if (d4 < bestDistance) {
-                    bestDistance = d4;
                     startX = old.x2; startY = old.y2;
                     snappedToExistingCorner = true;
                 }
