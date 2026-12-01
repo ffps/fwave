@@ -86,6 +86,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     private GLSurfaceView glView;
     private FwaveUiState uiState;
     private SharedPreferences preferences;
+    private static final float ROOM_DOOR_WIDTH = 0.6f;
     private float cornerExtension = 1.4f;
     private boolean wallpaperColors = true;
     private final List<JSONObject> history = new ArrayList<>();
@@ -247,8 +248,11 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         if(len<1){pendingRoomCorners.clear();updateComposeState();mapView.postInvalidate();Toast.makeText(this,"Первая сторона слишком короткая",Toast.LENGTH_SHORT).show();return;}
         float ux=ax/len,uy=ay/len,vx=-uy,vy=ux,along=bx*ux+by*uy,side=bx*vx+by*vy;
         if(Math.abs(side)<1||Math.abs(along)>Math.max(.9f,Math.abs(side)*.35f)){pendingRoomCorners.clear();updateComposeState();mapView.postInvalidate();Toast.makeText(this,"Третий угол должен находиться на перпендикулярной стене",Toast.LENGTH_LONG).show();return;}
-        if(side<0){vx=-vx;vy=-vy;}float w=Math.abs(side),p4x=p1.x+vx*w,p4y=p1.y+vy*w;
-        Room room=new Room(new float[]{p1.x,p2.x,p3.x,p4x},new float[]{p1.y,p2.y,p3.y,p4y});detectRoomDoorways(room,samples);manualRooms.add(room);pendingRoomCorners.clear();
+        if(side<0){vx=-vx;vy=-vy;}
+        float w=Math.abs(side),p3x=p2.x+vx*w,p3y=p2.y+vy*w,p4x=p1.x+vx*w,p4y=p1.y+vy*w;
+        // Project the third mark onto the perpendicular side. Never retain its along-wall drift.
+        Room room=new Room(new float[]{p1.x,p2.x,p3x,p4x},new float[]{p1.y,p2.y,p3y,p4y});
+        detectRoomDoorways(room,samples);manualRooms.add(room);pendingRoomCorners.clear();
         refreshRoomDisplay();updateComposeState();mapView.postInvalidate();logEvent(String.format(Locale.US,"Комната построена: %.2f × %.2f м",len,w));Toast.makeText(this,"Комната добавлена",Toast.LENGTH_SHORT).show();
     }
     public void undoRoomFromCompose(){
@@ -262,10 +266,46 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             for(Doorway d:doors){float lo=Math.max(cursor,d.position-d.width/2),hi=Math.min(len,d.position+d.width/2);if(lo>cursor+.08f)edges.add(new MergedWall(ax+dx*cursor/len,ay+dy*cursor/len,ax+dx*lo/len,ay+dy*lo/len,2));cursor=Math.max(cursor,hi);}
             if(len>cursor+.08f)edges.add(new MergedWall(ax+dx*cursor/len,ay+dy*cursor/len,ax+dx,ay+dy,2));}mergedWalls.set(edges);
     }
+    // A doorway is accepted only when a continuous, same-pass route has stable samples
+    // on both sides of the wall before and after crossing it.
     private void detectRoomDoorways(Room room,List<Sample> route){
-        for(int e=0;e<4;e++){float ax=room.x[e],ay=room.y[e],wx=room.x[(e+1)%4]-ax,wy=room.y[(e+1)%4]-ay,len=(float)Math.hypot(wx,wy);
-            for(int i=1;i<route.size();i++){Sample p=route.get(i-1),q=route.get(i);if(p.passIndex!=q.passIndex)continue;float rx=q.x-p.x,ry=q.y-p.y,move=(float)Math.hypot(rx,ry);if(move<.08f||move>1.5f)continue;float den=rx*wy-ry*wx;if(Math.abs(den)<1e-6f)continue;
-                float t=((ax-p.x)*wy-(ay-p.y)*wx)/den,u=((ax-p.x)*ry-(ay-p.y)*rx)/den;if(t<=0||t>=1||u<.12f||u>.88f)continue;float pos=u*len;boolean duplicate=false;for(Doorway d:room.doors)if(d.edge==e&&Math.abs(d.position-pos)<.65f)duplicate=true;if(!duplicate)room.doors.add(new Doorway(e,pos,.8f));}}
+        for(int e=0;e<4;e++){
+            float ax=room.x[e],ay=room.y[e],wx=room.x[(e+1)%4]-ax,wy=room.y[(e+1)%4]-ay;
+            float len=(float)Math.hypot(wx,wy);
+            if(len<ROOM_DOOR_WIDTH)continue;
+            for(int i=2;i<route.size()-1;i++){
+                Sample before=route.get(i-2),p=route.get(i-1),q=route.get(i),after=route.get(i+1);
+                if(before.passIndex!=p.passIndex||p.passIndex!=q.passIndex||q.passIndex!=after.passIndex)continue;
+                float m0=(float)Math.hypot(p.x-before.x,p.y-before.y);
+                float m1=(float)Math.hypot(q.x-p.x,q.y-p.y);
+                float m2=(float)Math.hypot(after.x-q.x,after.y-q.y);
+                if(m1<.08f||m0>1.5f||m1>1.5f||m2>1.5f)continue;
+                float sideBefore=((before.x-ax)*wy-(before.y-ay)*wx)/len;
+                float sideP=((p.x-ax)*wy-(p.y-ay)*wx)/len;
+                float sideQ=((q.x-ax)*wy-(q.y-ay)*wx)/len;
+                float sideAfter=((after.x-ax)*wy-(after.y-ay)*wx)/len;
+                if(sideP*sideQ>=0f||Math.abs(sideP)<.10f||Math.abs(sideQ)<.10f)continue;
+                if(sideBefore*sideP<=0f||sideQ*sideAfter<=0f)continue;
+                float den=(q.x-p.x)*wy-(q.y-p.y)*wx;
+                if(Math.abs(den)<1e-6f)continue;
+                float t=((ax-p.x)*wy-(ay-p.y)*wx)/den;
+                float u=((ax-p.x)*(q.y-p.y)-(ay-p.y)*(q.x-p.x))/den;
+                if(t<=0f||t>=1f||u<.08f||u>.92f)continue;
+                float crossX=p.x+t*(q.x-p.x),crossY=p.y+t*(q.y-p.y);
+                if(Math.hypot(before.x-crossX,before.y-crossY)>2.0||
+                   Math.hypot(after.x-crossX,after.y-crossY)>2.0)continue;
+                float pos=Math.max(ROOM_DOOR_WIDTH*.5f,Math.min(len-ROOM_DOOR_WIDTH*.5f,u*len));
+                boolean duplicate=false;
+                for(int di=0;di<room.doors.size();di++){
+                    Doorway d=room.doors.get(di);
+                    if(d.edge==e&&Math.abs(d.position-pos)<.6f){
+                        room.doors.set(di,new Doorway(e,(d.position+pos)*.5f,ROOM_DOOR_WIDTH));
+                        duplicate=true;break;
+                    }
+                }
+                if(!duplicate)room.doors.add(new Doorway(e,pos,ROOM_DOOR_WIDTH));
+            }
+        }
     }
     private List<Room> findAutoRooms(List<WallSegment> walls){
         double ux=Math.cos(mapWallAngle),uy=Math.sin(mapWallAngle),vx=-uy,vy=ux;List<RoomLine> h=new ArrayList<>(),v=new ArrayList<>();
@@ -463,6 +503,16 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             JSONArray ws = new JSONArray();
             for (MergedWall w : mergedWalls.get()) { JSONObject o=new JSONObject(); o.put("x1",roundExportCoordinate(w.x1)); o.put("y1",roundExportCoordinate(w.y1)); o.put("x2",roundExportCoordinate(w.x2)); o.put("y2",roundExportCoordinate(w.y2)); o.put("support",w.support); ws.put(o); }
             item.put("walls", ws);
+            JSONArray savedRooms = new JSONArray();
+            List<Room> roomsToSave = new ArrayList<>(autoRooms.get());
+            synchronized(manualRooms){roomsToSave.addAll(manualRooms);}
+            for(Room room:roomsToSave){
+                JSONObject savedRoom=new JSONObject();JSONArray xs=new JSONArray(),ys=new JSONArray(),doors=new JSONArray();
+                for(int i=0;i<4;i++){xs.put(roundExportCoordinate(room.x[i]));ys.put(roundExportCoordinate(room.y[i]));}
+                for(Doorway doorway:room.doors){JSONObject d=new JSONObject();d.put("edge",doorway.edge);d.put("position",roundExportCoordinate(doorway.position));d.put("width",ROOM_DOOR_WIDTH);doors.put(d);}
+                savedRoom.put("x",xs);savedRoom.put("y",ys);savedRoom.put("doors",doors);savedRooms.put(savedRoom);
+            }
+            item.put("rooms",savedRooms);
             item.put("wallAngle", mapWallAngle);
             return item;
         } catch (Exception e) { logEvent("Ошибка формирования snapshot: " + e); return null; }
@@ -1547,6 +1597,16 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                             (float)o.optDouble("x2"), (float)o.optDouble("y2"),
                             o.optInt("support")));
                 }
+                JSONArray savedRooms=historyItem.optJSONArray("rooms");
+                if(savedRooms!=null)for(int i=0;i<savedRooms.length();i++){
+                    JSONObject o=savedRooms.optJSONObject(i);if(o==null)continue;
+                    JSONArray xs=o.optJSONArray("x"),ys=o.optJSONArray("y"),doors=o.optJSONArray("doors");
+                    if(xs==null||ys==null||xs.length()!=4||ys.length()!=4)continue;
+                    float[] rx=new float[4],ry=new float[4];for(int k=0;k<4;k++){rx[k]=(float)xs.optDouble(k);ry[k]=(float)ys.optDouble(k);}
+                    Room room=new Room(rx,ry);
+                    if(doors!=null)for(int k=0;k<doors.length();k++){JSONObject d=doors.optJSONObject(k);if(d!=null){int edge=d.optInt("edge",-1);if(edge>=0&&edge<4)room.doors.add(new Doorway(edge,(float)d.optDouble("position"),(float)d.optDouble("width",ROOM_DOOR_WIDTH)));}}
+                    drawRooms.add(room);
+                }
                 drawAngle = (float)historyItem.optDouble("wallAngle");
             } else {
                 drawSamples.addAll(samples);
@@ -1599,9 +1659,24 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             }
 
             paint.setStrokeCap(Paint.Cap.SQUARE);
-            if(historyMode){for(MergedWall wall:drawWalls){paint.setColor(wall.support==0?0xffb8e6c4:0xff78939d);paint.setStrokeWidth(.18f);canvas.drawLine(wall.x1,wall.y1,wall.x2,wall.y2,paint);}}
-            else{if(showDebugInfo){paint.setColor(0xff87939a);paint.setStrokeWidth(.035f);paint.setStyle(Paint.Style.STROKE);paint.setPathEffect(new android.graphics.DashPathEffect(new float[]{.12f,.10f},0));for(MergedWall debugWall:debugWalls)canvas.drawLine(debugWall.x1,debugWall.y1,debugWall.x2,debugWall.y2,paint);paint.setPathEffect(null);paint.setStyle(Paint.Style.FILL);}
-                for(Room room:drawRooms)for(int e=0;e<4;e++){float ax=room.x[e],ay=room.y[e],dx=room.x[(e+1)%4]-ax,dy=room.y[(e+1)%4]-ay,len=(float)Math.hypot(dx,dy),cursor=0;List<Doorway> doors=room.doorsForEdge(e);doors.sort((p,q)->Float.compare(p.position,q.position));paint.setColor(0xffb8e6c4);paint.setStrokeWidth(.18f);for(Doorway d:doors){float lo=Math.max(cursor,d.position-d.width/2),hi=Math.min(len,d.position+d.width/2);if(lo>cursor+.08f)canvas.drawLine(ax+dx*cursor/len,ay+dy*cursor/len,ax+dx*lo/len,ay+dy*lo/len,paint);cursor=Math.max(cursor,hi);}if(len>cursor+.08f)canvas.drawLine(ax+dx*cursor/len,ay+dy*cursor/len,ax+dx,ay+dy,paint);}}
+            paint.setColor(0xffb8e6c4);paint.setStrokeWidth(.18f);
+            if(historyMode){for(MergedWall wall:drawWalls){paint.setColor(wall.support==0?0xffb8e6c4:0xff78939d);canvas.drawLine(wall.x1,wall.y1,wall.x2,wall.y2,paint);}}
+            else{
+                if(showDebugInfo){paint.setColor(0xff87939a);paint.setStrokeWidth(.035f);paint.setStyle(Paint.Style.STROKE);paint.setPathEffect(new android.graphics.DashPathEffect(new float[]{.12f,.10f},0));for(MergedWall debugWall:debugWalls)canvas.drawLine(debugWall.x1,debugWall.y1,debugWall.x2,debugWall.y2,paint);paint.setPathEffect(null);paint.setStyle(Paint.Style.FILL);}
+                for(Room room:drawRooms)for(int e=0;e<4;e++){float ax=room.x[e],ay=room.y[e],dx=room.x[(e+1)%4]-ax,dy=room.y[(e+1)%4]-ay,len=(float)Math.hypot(dx,dy),cursor=0;List<Doorway> doors=room.doorsForEdge(e);doors.sort((p,q)->Float.compare(p.position,q.position));paint.setColor(0xffb8e6c4);paint.setStrokeWidth(.18f);for(Doorway d:doors){float lo=Math.max(cursor,d.position-d.width/2),hi=Math.min(len,d.position+d.width/2);if(lo>cursor+.08f)canvas.drawLine(ax+dx*cursor/len,ay+dy*cursor/len,ax+dx*lo/len,ay+dy*lo/len,paint);cursor=Math.max(cursor,hi);}if(len>cursor+.08f)canvas.drawLine(ax+dx*cursor/len,ay+dy*cursor/len,ax+dx,ay+dy,paint);}
+            }
+            // Door jambs make the 0.6 m opening visible in both live maps and history.
+            paint.setColor(0xffb8e6c4);paint.setStrokeWidth(.10f);
+            for(Room room:drawRooms)for(Doorway d:room.doors){
+                int e=d.edge;float ax=room.x[e],ay=room.y[e],dx=room.x[(e+1)%4]-ax,dy=room.y[(e+1)%4]-ay,len=(float)Math.hypot(dx,dy);
+                if(len<.01f)continue;float ux=dx/len,uy=dy/len,ix=-uy,iy=ux;
+                float cx=(room.x[0]+room.x[1]+room.x[2]+room.x[3])*.25f,cy=(room.y[0]+room.y[1]+room.y[2]+room.y[3])*.25f;
+                float midx=ax+ux*d.position,midy=ay+uy*d.position;
+                if((cx-midx)*ix+(cy-midy)*iy<0){ix=-ix;iy=-iy;}
+                float half=Math.min(d.width*.5f,len*.5f),l1=Math.max(0,d.position-half),l2=Math.min(len,d.position+half);
+                canvas.drawLine(ax+ux*l1,ay+uy*l1,ax+ux*l1+ix*.12f,ay+uy*l1+iy*.12f,paint);
+                canvas.drawLine(ax+ux*l2,ay+uy*l2,ax+ux*l2+ix*.12f,ay+uy*l2+iy*.12f,paint);
+            }
 
             Sample previous = null;
             for (int i = 0; i < drawSamples.size(); i++) {
