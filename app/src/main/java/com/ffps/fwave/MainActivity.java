@@ -111,6 +111,8 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     private final List<Pass> passes = new ArrayList<>();
     private final List<MergedWall> manualWalls = new ArrayList<>();
     private CornerMark pendingCorner;
+    private boolean manualWallAngleSet;
+    private float manualWallAngle;
     private PoseData firstAnchor;
     private float mapForwardX, mapForwardZ;
     private float mapRightX, mapRightZ;
@@ -260,7 +262,9 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             return;
         }
 
-        float distance = (float)Math.hypot(x - pendingCorner.x, y - pendingCorner.y);
+        float rawDx = x - pendingCorner.x;
+        float rawDy = y - pendingCorner.y;
+        float distance = (float)Math.hypot(rawDx, rawDy);
         if (distance < 0.35f) {
             logEvent("Ручное построение стены отменено: второй угол слишком близко к первому");
             pendingCorner = null;
@@ -270,8 +274,12 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             return;
         }
 
-        float nx = -(y - pendingCorner.y) / distance;
-        float ny = (x - pendingCorner.x) / distance;
+        float startX = pendingCorner.x;
+        float startY = pendingCorner.y;
+        float endX = x;
+        float endY = y;
+        float nx = -rawDy / distance;
+        float ny = rawDx / distance;
         float facingX = pendingCorner.forwardX + forwardX;
         float facingY = pendingCorner.forwardY + forwardY;
         float facingLength = (float)Math.hypot(facingX, facingY);
@@ -285,17 +293,72 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             if (facingLength > 0.01f) { facingX /= facingLength; facingY /= facingLength; }
         }
         if (nx * facingX + ny * facingY < 0f) { nx = -nx; ny = -ny; }
-        // The phone is normally held a short distance inside the room from the wall.
-        float offset = 0.12f;
-        float ox = nx * offset, oy = ny * offset;
+
+        boolean snappedToExistingCorner = false;
+        if (manualWallAngleSet) {
+            double base = manualWallAngle;
+            double ux0 = Math.cos(base), uy0 = Math.sin(base);
+            double ux1 = -uy0, uy1 = ux0;
+            double projection0 = rawDx * ux0 + rawDy * uy0;
+            double projection1 = rawDx * ux1 + rawDy * uy1;
+            double ux, uy, projection;
+            if (Math.abs(projection0) >= Math.abs(projection1)) {
+                ux = ux0; uy = uy0; projection = projection0;
+            } else {
+                ux = ux1; uy = uy1; projection = projection1;
+            }
+            float bestDistance = 0.80f;
+            for (MergedWall old : manualWalls) {
+                float d1 = (float)Math.hypot(pendingCorner.x - old.x1, pendingCorner.y - old.y1);
+                if (d1 < bestDistance) {
+                    bestDistance = d1;
+                    startX = old.x1; startY = old.y1;
+                    snappedToExistingCorner = true;
+                }
+                float d2 = (float)Math.hypot(pendingCorner.x - old.x2, pendingCorner.y - old.y2);
+                if (d2 < bestDistance) {
+                    bestDistance = d2;
+                    startX = old.x2; startY = old.y2;
+                    snappedToExistingCorner = true;
+                }
+            }
+            if (Math.abs(projection) < 0.35) {
+                pendingCorner = null;
+                updateComposeState();
+                mapView.postInvalidate();
+                Toast.makeText(this, "Стена слишком короткая после выравнивания", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            endX = (float)(startX + ux * projection);
+            endY = (float)(startY + uy * projection);
+            logEvent(String.format(Locale.US,
+                    "Ручная стена выровнена по прямоугольной сетке: угол %.1f°, длина %.2f м",
+                    Math.toDegrees(Math.atan2(uy, ux)), Math.abs(projection)));
+        } else {
+            manualWallAngle = (float)Math.atan2(rawDy, rawDx);
+            manualWallAngleSet = true;
+        }
+
+        float wallDx = endX - startX;
+        float wallDy = endY - startY;
+        float wallLength = (float)Math.hypot(wallDx, wallDy);
+        float wallNx = -wallDy / wallLength;
+        float wallNy = wallDx / wallLength;
+        if (wallNx * facingX + wallNy * facingY < 0f) {
+            wallNx = -wallNx; wallNy = -wallNy;
+        }
+        // The first segment is offset slightly into the room. Later segments that
+        // meet an existing manual endpoint reuse that endpoint to close the corner.
+        float offset = snappedToExistingCorner ? 0f : 0.12f;
+        float ox = wallNx * offset, oy = wallNy * offset;
         MergedWall wall = new MergedWall(
-                pendingCorner.x + ox, pendingCorner.y + oy,
-                x + ox, y + oy, 0);
+                startX + ox, startY + oy,
+                endX + ox, endY + oy, 0);
         manualWalls.add(wall);
         List<MergedWall> display = new ArrayList<>(mergedWalls.get());
         display.add(wall);
         mergedWalls.set(display);
-        logEvent(String.format(Locale.US, "Ручная стена добавлена: длина %.2f м, смещение %.2f м", distance, offset));
+        logEvent(String.format(Locale.US, "Ручная стена добавлена: длина %.2f м, смещение %.2f м", wallLength, offset));
         pendingCorner = null;
         updateComposeState();
         mapView.postInvalidate();
@@ -365,6 +428,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         wallSegments.set(new ArrayList<>()); mergedWalls.set(new ArrayList<>());
         firstAnchor = null; passActive = false; sampleCount = 0;
         wallAngleSet = false; mapWallAngle = 0; mapReady = false;
+        manualWallAngleSet = false; manualWallAngle = 0;
         poseInitialized = false; jumpPending = false; poseOffsetX = poseOffsetZ = 0;
         lastGoodPose.set(null); lastGoodPoseAtMs = 0;
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
