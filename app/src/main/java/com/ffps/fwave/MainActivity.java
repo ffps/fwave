@@ -296,7 +296,13 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                    Math.hypot(after.x-crossX,after.y-crossY)>2.0)continue;
                 float pos=Math.max(ROOM_DOOR_WIDTH*.5f,Math.min(len-ROOM_DOOR_WIDTH*.5f,u*len));
                 boolean duplicate=false;
-                for(Doorway d:room.doors)if(d.edge==e&&Math.abs(d.position-pos)<.35f){duplicate=true;break;}
+                for(int di=0;di<room.doors.size();di++){
+                    Doorway d=room.doors.get(di);
+                    if(d.edge==e&&Math.abs(d.position-pos)<.6f){
+                        room.doors.set(di,new Doorway(e,(d.position+pos)*.5f,ROOM_DOOR_WIDTH));
+                        duplicate=true;break;
+                    }
+                }
                 if(!duplicate)room.doors.add(new Doorway(e,pos,ROOM_DOOR_WIDTH));
             }
         }
