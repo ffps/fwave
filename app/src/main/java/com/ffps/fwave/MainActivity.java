@@ -1000,11 +1000,28 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                                 double from, double to, double ux, double uy,
                                 double nx, double ny, double offset) {
         // Do not synthesize short closures: they create impossible sub-metre rooms.
-        if (Math.abs(to - from) < 1.0) return;
+        double length = Math.abs(to - from);
+        if (length < 1.0) return;
         float x1 = (float)(ux * from + nx * offset);
         float y1 = (float)(uy * from + ny * offset);
         float x2 = (float)(ux * to + nx * offset);
         float y2 = (float)(uy * to + ny * offset);
+
+        // A closure is also rejected if it would create a corridor/room narrower than 1 m.
+        double cx = (x2 - x1) / length, cy = (y2 - y1) / length;
+        for (WallSegment existing : walls) {
+            double ex = existing.x2 - existing.x1, ey = existing.y2 - existing.y1;
+            double existingLength = Math.hypot(ex, ey);
+            if (existingLength < 0.5) continue;
+            double parallel = Math.abs(cx * ey / existingLength - cy * ex / existingLength);
+            if (parallel > 0.08) continue;
+            double separation = Math.abs(cx * (existing.y1 - y1) - cy * (existing.x1 - x1));
+            if (separation >= 1.0) continue;
+            double p1 = (existing.x1 - x1) * cx + (existing.y1 - y1) * cy;
+            double p2 = (existing.x2 - x1) * cx + (existing.y2 - y1) * cy;
+            double overlap = Math.min(length, Math.max(p1, p2)) - Math.max(0.0, Math.min(p1, p2));
+            if (overlap > 0.20) return;
+        }
         display.add(new MergedWall(x1, y1, x2, y2, 0));
         walls.add(new WallSegment(x1, y1, x2, y2));
     }
