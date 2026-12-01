@@ -245,9 +245,9 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         if(count<3){updateComposeState();mapView.postInvalidate();Toast.makeText(this,count==1?"Перейдите ко второму углу комнаты":"Перейдите к третьему углу комнаты",Toast.LENGTH_LONG).show();return;}
         CornerMark p1=pendingRoomCorners.get(0),p2=pendingRoomCorners.get(1),p3=pendingRoomCorners.get(2);
         float ax=p2.x-p1.x,ay=p2.y-p1.y,len=(float)Math.hypot(ax,ay),bx=p3.x-p2.x,by=p3.y-p2.y;
-        if(len<1){pendingRoomCorners.clear();updateComposeState();mapView.postInvalidate();Toast.makeText(this,"Первая сторона слишком короткая",Toast.LENGTH_SHORT).show();return;}
+        if(len<1){pendingRoomCorners.remove(2);updateComposeState();mapView.postInvalidate();Toast.makeText(this,"Первая сторона слишком короткая. Первые две точки сохранены.",Toast.LENGTH_SHORT).show();return;}
         float ux=ax/len,uy=ay/len,vx=-uy,vy=ux,along=bx*ux+by*uy,side=bx*vx+by*vy;
-        if(Math.abs(side)<1||Math.abs(along)>Math.max(.9f,Math.abs(side)*.35f)){pendingRoomCorners.clear();updateComposeState();mapView.postInvalidate();Toast.makeText(this,"Третий угол должен находиться на перпендикулярной стене",Toast.LENGTH_LONG).show();return;}
+        if(Math.abs(side)<1||Math.abs(along)>Math.max(.9f,Math.abs(side)*.35f)){pendingRoomCorners.remove(2);updateComposeState();mapView.postInvalidate();Toast.makeText(this,"Третья точка не подходит. Первые две сохранены — попробуйте отметить угол ещё раз.",Toast.LENGTH_LONG).show();return;}
         if(side<0){vx=-vx;vy=-vy;}
         float w=Math.abs(side),p3x=p2.x+vx*w,p3y=p2.y+vy*w,p4x=p1.x+vx*w,p4y=p1.y+vy*w;
         // Project the third mark onto the perpendicular side. Never retain its along-wall drift.
@@ -1448,6 +1448,9 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         private float lastX, lastY, downX, downY;
         private boolean dragging, touchMoved;
         private float lastScale = 1f, lastCenterX, lastCenterY, lastDrawAngle;
+        private float userRotation;
+        private boolean followTrajectory;
+        private float lastGestureAngle, lastGestureMidX, lastGestureMidY;
         private int selectedSampleIndex = -1;
         private List<Sample> lastDrawSamples = new ArrayList<>();
         private List<Room> lastDrawRooms = new ArrayList<>();
@@ -1477,6 +1480,8 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         MapView(Context context) {
             super(context);
             setBackgroundColor(0xff101f26);
+            followTrajectory = preferences.getBoolean("follow_trajectory", false);
+            setContentDescription("Карта измерений. Кнопка в левом верхнем углу включает следование за траекторией.");
             scaleDetector = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 @Override public boolean onScale(ScaleGestureDetector detector) {
                     userZoom = Math.max(0.5f, Math.min(8f, userZoom * detector.getScaleFactor()));
@@ -1497,26 +1502,59 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                     return true;
                 case MotionEvent.ACTION_POINTER_DOWN:
                     touchMoved = true;
+                    if (event.getPointerCount() >= 2) {
+                        lastGestureAngle = pointerAngle(event);
+                        lastGestureMidX = (event.getX(0) + event.getX(1)) * .5f;
+                        lastGestureMidY = (event.getY(0) + event.getY(1)) * .5f;
+                    }
                     return true;
                 case MotionEvent.ACTION_MOVE:
-                    if (event.getPointerCount() > 1) touchMoved = true;
-                    if (dragging && event.getPointerCount() == 1 && !scaleDetector.isInProgress()) {
+                    if (event.getPointerCount() > 1) {
+                        touchMoved = true;
+                        float angle = pointerAngle(event);
+                        float delta = normalizeAngle(angle - lastGestureAngle);
+                        float midX = (event.getX(0) + event.getX(1)) * .5f;
+                        float midY = (event.getY(0) + event.getY(1)) * .5f;
+                        if (!followTrajectory) {
+                            userRotation -= delta;
+                            panX += midX - lastGestureMidX;
+                            panY += midY - lastGestureMidY;
+                        }
+                        lastGestureAngle = angle;
+                        lastGestureMidX = midX;
+                        lastGestureMidY = midY;
+                        invalidate();
+                    } else if (dragging && !scaleDetector.isInProgress()) {
                         float moveX = event.getX(), moveY = event.getY();
                         if (Math.hypot(moveX - downX, moveY - downY)
                                 > android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop()) {
                             touchMoved = true;
                         }
-                        if (touchMoved) {
+                        if (touchMoved && !followTrajectory) {
                             panX += moveX - lastX;
                             panY += moveY - lastY;
                             invalidate();
                         }
+                        lastX = moveX; lastY = moveY;
                     }
-                    lastX = event.getX(); lastY = event.getY();
+                    return true;
+                case MotionEvent.ACTION_POINTER_UP:
+                    if (event.getPointerCount() > 1) {
+                        int remaining = event.getActionIndex() == 0 ? 1 : 0;
+                        lastX = downX = event.getX(remaining);
+                        lastY = downY = event.getY(remaining);
+                    }
                     return true;
                 case MotionEvent.ACTION_UP:
                     if (dragging && !touchMoved && !scaleDetector.isInProgress()) {
-                        selectAt(event.getX(), event.getY());
+                        if (historyItem == null && event.getX() <= dp(58) && event.getY() <= dp(58)) {
+                            followTrajectory = !followTrajectory;
+                            preferences.edit().putBoolean("follow_trajectory", followTrajectory).apply();
+                            if (followTrajectory) { panX = panY = 0f; userRotation = 0f; }
+                            invalidate();
+                        } else {
+                            selectAt(event.getX(), event.getY());
+                        }
                     }
                     dragging = false;
                     return true;
@@ -1526,6 +1564,16 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                     return true;
             }
             return true;
+        }
+
+        private float pointerAngle(MotionEvent event) {
+            return (float)Math.atan2(event.getY(1) - event.getY(0), event.getX(1) - event.getX(0));
+        }
+
+        private float normalizeAngle(float angle) {
+            while (angle > Math.PI) angle -= (float)(2.0 * Math.PI);
+            while (angle < -Math.PI) angle += (float)(2.0 * Math.PI);
+            return angle;
         }
 
         private void selectAt(float screenX,float screenY){
@@ -1638,6 +1686,30 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             float scale = Math.max(1f, baseScale) * userZoom;
             float centerX = (minX + maxX) * 0.5f;
             float centerY = (minY + maxY) * 0.5f;
+            if (!historyMode && followTrajectory && !drawSamples.isEmpty()) {
+                Sample latest = drawSamples.get(drawSamples.size() - 1);
+                centerX = latest.x;
+                centerY = latest.y;
+                float headingX = 0f, headingY = 0f;
+                for (int i = drawSamples.size() - 2; i >= 0; i--) {
+                    Sample previous = drawSamples.get(i);
+                    if (previous.passIndex != latest.passIndex) break;
+                    float dx = latest.x - previous.x, dy = latest.y - previous.y;
+                    if (Math.hypot(dx, dy) >= .15f) { headingX = dx; headingY = dy; break; }
+                }
+                if (Math.hypot(headingX, headingY) < .01f) {
+                    PoseData pose = latestPose.get();
+                    if (pose != null && firstAnchor != null) {
+                        headingX = pose.forwardX * mapRightX + pose.forwardZ * mapRightZ;
+                        headingY = pose.forwardX * mapForwardX + pose.forwardZ * mapForwardZ;
+                    }
+                }
+                if (Math.hypot(headingX, headingY) >= .01f)
+                    drawAngle = (float)Math.atan2(headingY, headingX) + (float)(Math.PI * .5);
+                panX = panY = 0f;
+            } else {
+                drawAngle += userRotation;
+            }
             lastScale = scale;
             lastCenterX = centerX;
             lastCenterY = centerY;
@@ -1702,8 +1774,63 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             }
             if(passActive&&!historyMode){paint.setColor(Color.WHITE);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(2)/scale);canvas.drawCircle(mapOriginX,mapOriginY,dp(7)/scale,paint);paint.setStyle(Paint.Style.FILL);paint.setTextSize(dp(10)/scale);canvas.drawText("AP",mapOriginX+dp(9)/scale,mapOriginY-dp(7)/scale,paint);}
             if(passActive&&!pendingRoomCorners.isEmpty()&&!historyMode){paint.setColor(0xffffc247);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(2)/scale);for(CornerMark c:pendingRoomCorners)canvas.drawCircle(c.x,c.y,dp(9)/scale,paint);paint.setStyle(Paint.Style.FILL);}
+            if(passActive && pendingRoomCorners.size() == 2 && !historyMode) drawPendingRoomDraft(canvas, scale);
             canvas.restore();
+            if (!historyMode) drawFollowButton(canvas, w, h);
             if(showHint){String[] lines={"Встаньте у точки доступа.","Нажмите СТАРТ.","Телефон держите вертикально.","Двигайтесь медленно."};paint.setColor(0xeef0f4f5);paint.setTextSize(dp(18));paint.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));paint.setTextAlign(Paint.Align.CENTER);float lineHeight=dp(25);float y=h*.5f-(lines.length-1)*lineHeight*.5f;for(String line:lines){canvas.drawText(line,w*.5f,y,paint);y+=lineHeight;}paint.setTextAlign(Paint.Align.LEFT);paint.setTypeface(Typeface.DEFAULT);}
+        }
+
+        private void drawPendingRoomDraft(Canvas canvas, float scale) {
+            PoseData pose = latestPose.get();
+            if (pose == null || !pose.tracking || firstAnchor == null) return;
+            CornerMark p1 = pendingRoomCorners.get(0), p2 = pendingRoomCorners.get(1);
+            float dx = pose.x - firstAnchor.x, dz = pose.z - firstAnchor.z;
+            float px = mapOriginX + dx * mapRightX + dz * mapRightZ;
+            float py = mapOriginY + dx * mapForwardX + dz * mapForwardZ;
+            float ax = p2.x - p1.x, ay = p2.y - p1.y;
+            float length = (float)Math.hypot(ax, ay);
+            if (length < 1f) return;
+            float ux = ax / length, uy = ay / length, vx = -uy, vy = ux;
+            float bx = px - p2.x, by = py - p2.y;
+            float along = bx * ux + by * uy, side = bx * vx + by * vy;
+            if (Math.abs(side) < .35f || Math.abs(along) > Math.max(.9f, Math.abs(side) * .35f)) return;
+            if (side < 0f) { vx = -vx; vy = -vy; }
+            float p3x = p2.x + vx * Math.abs(side), p3y = p2.y + vy * Math.abs(side);
+            float p4x = p1.x + vx * Math.abs(side), p4y = p1.y + vy * Math.abs(side);
+            paint.setColor(0xffffc247);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(2) / scale);
+            paint.setPathEffect(new android.graphics.DashPathEffect(
+                    new float[]{dp(7) / scale, dp(5) / scale}, 0));
+            android.graphics.Path draft = new android.graphics.Path();
+            draft.moveTo(p1.x, p1.y);
+            draft.lineTo(p2.x, p2.y);
+            draft.lineTo(p3x, p3y);
+            draft.lineTo(p4x, p4y);
+            draft.close();
+            canvas.drawPath(draft, paint);
+            paint.setPathEffect(null);
+            paint.setStyle(Paint.Style.FILL);
+        }
+
+        private void drawFollowButton(Canvas canvas, float width, float height) {
+            float cx = dp(30), cy = dp(30), radius = dp(21);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(followTrajectory ? 0xffb8e6c4 : 0xe629414a);
+            canvas.drawCircle(cx, cy, radius, paint);
+            paint.setColor(followTrajectory ? 0xff10252b : Color.WHITE);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(2));
+            canvas.drawCircle(cx, cy, dp(13), paint);
+            paint.setStyle(Paint.Style.FILL);
+            android.graphics.Path arrow = new android.graphics.Path();
+            arrow.moveTo(cx, cy - dp(13));
+            arrow.lineTo(cx - dp(6), cy + dp(7));
+            arrow.lineTo(cx, cy + dp(3));
+            arrow.lineTo(cx + dp(6), cy + dp(7));
+            arrow.close();
+            canvas.drawPath(arrow, paint);
+            paint.setStyle(Paint.Style.FILL);
         }
     }
 }
