@@ -1055,23 +1055,19 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             }
         }
         if(showFeaturePoints){
-            PointCloud cloud=null;
-            try{cloud=frame.acquirePointCloud();}
-            catch(com.google.ar.core.exceptions.NotYetAvailableException ignored){}
-            if(cloud!=null){
-                try{
-                    FloatBuffer points=cloud.getPoints();
-                    int count=points.remaining()/4;
-                    if(count>0){
-                        points.position(0);
-                        GLES20.glUniform4f(overlayColorHandle,1f,.78f,.18f,.95f);
-                        GLES20.glEnableVertexAttribArray(overlayPositionHandle);
-                        GLES20.glVertexAttribPointer(overlayPositionHandle,3,GLES20.GL_FLOAT,false,4*4,points);
-                        GLES20.glDrawArrays(GLES20.GL_POINTS,0,count);
-                        GLES20.glDisableVertexAttribArray(overlayPositionHandle);
-                    }
-                }finally{cloud.release();}
-            }
+            PointCloud cloud=frame.acquirePointCloud();
+            try{
+                FloatBuffer points=cloud.getPoints();
+                int count=points.remaining()/4;
+                if(count>0){
+                    points.position(0);
+                    GLES20.glUniform4f(overlayColorHandle,1f,.78f,.18f,.95f);
+                    GLES20.glEnableVertexAttribArray(overlayPositionHandle);
+                    GLES20.glVertexAttribPointer(overlayPositionHandle,3,GLES20.GL_FLOAT,false,4*4,points);
+                    GLES20.glDrawArrays(GLES20.GL_POINTS,0,count);
+                    GLES20.glDisableVertexAttribArray(overlayPositionHandle);
+                }
+            }finally{cloud.release();}
         }
         GLES20.glDisable(GLES20.GL_BLEND);
     }
