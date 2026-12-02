@@ -1069,8 +1069,8 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 }
                 FloatBuffer buffer=floatBuffer(xyz);
                 GLES20.glUniform4f(overlayColorHandle,
-                        plane.getType()==Plane.Type.VERTICAL?.20f:.98f,
-                        plane.getType()==Plane.Type.VERTICAL?.88f:.66f,
+                        plane.getType()==Plane.Type.VERTICAL?.20f:166f/255f,
+                        plane.getType()==Plane.Type.VERTICAL?.88f:0f,
                         plane.getType()==Plane.Type.VERTICAL?1f:166f/255f,.95f);
                 GLES20.glEnableVertexAttribArray(overlayPositionHandle);
                 GLES20.glVertexAttribPointer(overlayPositionHandle,3,GLES20.GL_FLOAT,false,0,buffer);
