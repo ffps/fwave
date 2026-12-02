@@ -2106,7 +2106,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             canvas.drawCircle(cx,cy,dp(21),paint);
             paint.setColor(enabled?0xff10252b:Color.WHITE);
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(dp(1.8f));
+            paint.setStrokeWidth(dp(2));
             if(planes){
                 android.graphics.Path path=new android.graphics.Path();
                 path.moveTo(cx-dp(11),cy-dp(6));path.lineTo(cx+dp(3),cy-dp(12));
@@ -2119,7 +2119,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 canvas.drawLine(cx+dp(12),cy-dp(6),cx+dp(12),cy+dp(1),paint);
             }else{
                 for(int row=-1;row<=1;row++)for(int col=-1;col<=1;col++){
-                    canvas.drawCircle(cx+col*dp(7),cy+row*dp(7),dp(1.8f),paint);
+                    canvas.drawCircle(cx+col*dp(7),cy+row*dp(7),dp(2),paint);
                 }
             }
             paint.setStyle(Paint.Style.FILL);
