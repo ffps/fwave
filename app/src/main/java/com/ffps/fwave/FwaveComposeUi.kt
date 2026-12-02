@@ -6,6 +6,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -232,7 +233,7 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                         )
                     }
                     if (state.initialHintVisible && state.selectedHistoryIndex < 0) Text(
-                        "Для ручного указания углов комнаты отметьте три угла кнопкой справа.",
+                        "Угол можно отметить кнопкой или касанием точки на окне камеры.",
                         modifier = Modifier.align(Alignment.BottomCenter)
                             .fillMaxWidth()
                             .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
@@ -256,6 +257,11 @@ private fun FwaveApp(activity: MainActivity, state: FwaveUiState) {
                                 Modifier.clip(RoundedCornerShape(12.dp))
                                     .border(1.dp, Color(0xFFD5E1E5), RoundedCornerShape(12.dp))
                             } else Modifier.alpha(0f))
+                            .pointerInput(state.running) {
+                                detectTapGestures { offset ->
+                                    if(state.running) activity.markCornerAtPreview(offset.x,offset.y)
+                                }
+                            }
                             .pointerInput(maxWidthPx, maxHeightPx) {
                                 detectDragGestures { change, drag ->
                                     change.consume()
