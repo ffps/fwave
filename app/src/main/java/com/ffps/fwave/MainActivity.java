@@ -187,6 +187,30 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         glView.setRenderer(this);
         glView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
         glView.setZOrderMediaOverlay(true);
+        // GLSurfaceView handles native touch dispatch before Compose pointerInput.
+        // Capture taps here so the camera preview can reliably request an ARCore hit-test.
+        final float[] previewDown = new float[2];
+        final float previewTouchSlop = android.view.ViewConfiguration.get(this).getScaledTouchSlop();
+        glView.setOnTouchListener((view, event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    previewDown[0] = event.getX();
+                    previewDown[1] = event.getY();
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    float dx = event.getX() - previewDown[0];
+                    float dy = event.getY() - previewDown[1];
+                    if (dx * dx + dy * dy <= previewTouchSlop * previewTouchSlop) {
+                        markCornerAtPreview(event.getX(), event.getY());
+                    }
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                case MotionEvent.ACTION_MOVE:
+                    return true;
+                default:
+                    return true;
+            }
+        });
         uiState = new FwaveUiState(cornerExtension, wallpaperColors);
         ComposeView composeView = new ComposeView(this);
         FwaveComposeUi.install(composeView, this, uiState);
@@ -1045,9 +1069,9 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 }
                 FloatBuffer buffer=floatBuffer(xyz);
                 GLES20.glUniform4f(overlayColorHandle,
-                        plane.getType()==Plane.Type.VERTICAL?.20f:.98f,
-                        plane.getType()==Plane.Type.VERTICAL?.88f:.66f,
-                        plane.getType()==Plane.Type.VERTICAL?1f:.18f,.95f);
+                        plane.getType()==Plane.Type.VERTICAL?.20f:166f/255f,
+                        plane.getType()==Plane.Type.VERTICAL?.88f:0f,
+                        plane.getType()==Plane.Type.VERTICAL?1f:166f/255f,.95f);
                 GLES20.glEnableVertexAttribArray(overlayPositionHandle);
                 GLES20.glVertexAttribPointer(overlayPositionHandle,3,GLES20.GL_FLOAT,false,0,buffer);
                 GLES20.glDrawArrays(GLES20.GL_LINE_LOOP,0,count);
