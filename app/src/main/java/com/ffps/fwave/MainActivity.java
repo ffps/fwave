@@ -1071,7 +1071,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 GLES20.glUniform4f(overlayColorHandle,
                         plane.getType()==Plane.Type.VERTICAL?.20f:.98f,
                         plane.getType()==Plane.Type.VERTICAL?.88f:.66f,
-                        plane.getType()==Plane.Type.VERTICAL?1f:.18f,.95f);
+                        plane.getType()==Plane.Type.VERTICAL?1f:166f/255f,.95f);
                 GLES20.glEnableVertexAttribArray(overlayPositionHandle);
                 GLES20.glVertexAttribPointer(overlayPositionHandle,3,GLES20.GL_FLOAT,false,0,buffer);
                 GLES20.glDrawArrays(GLES20.GL_LINE_LOOP,0,count);
