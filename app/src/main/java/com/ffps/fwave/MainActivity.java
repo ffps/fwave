@@ -60,6 +60,10 @@ import com.google.ar.core.CameraConfigFilter;
 import com.google.ar.core.Coordinates2d;
 import com.google.ar.core.Frame;
 import com.google.ar.core.Plane;
+import com.google.ar.core.PointCloud;
+import com.google.ar.core.HitResult;
+import com.google.ar.core.DepthPoint;
+import com.google.ar.core.Point;
 import com.google.ar.core.Session;
 import com.google.ar.core.TrackingState;
 import com.google.ar.core.exceptions.CameraNotAvailableException;
@@ -98,6 +102,9 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     private boolean textureAssigned;
     private boolean activityResumed;
     private int cameraProgram;
+    private int overlayProgram;
+    private int overlayPositionHandle, overlayMvpHandle, overlayColorHandle;
+    private final AtomicReference<float[]> pendingPreviewTap = new AtomicReference<>();
     private FloatBuffer quadVertices, quadTexCoords;
     private final float[] ndcCoordinates = {-1f,-1f, 1f,-1f, -1f,1f, 1f,1f};
     private final float[] transformedCoordinates = new float[8];
@@ -120,6 +127,8 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     private final AtomicReference<List<MergedWall>> rawArWalls = new AtomicReference<>(new ArrayList<>());
     private final Set<String> suppressedAutoRooms = Collections.synchronizedSet(new HashSet<>());
     private boolean showDebugInfo;
+    private boolean showDetectedPlanes;
+    private boolean showFeaturePoints;
     private volatile long lastTrackingDiagnosticUpdateMs;
     private boolean initialHintVisible = true;
     private PoseData firstAnchor;
@@ -158,6 +167,8 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         cornerExtension = preferences.getFloat("corner_extension", 1.4f);
         wallpaperColors = preferences.getBoolean("wallpaper_colors", true);
         showDebugInfo = preferences.getBoolean("show_debug_info", false);
+        showDetectedPlanes = preferences.getBoolean("show_ar_planes", false);
+        showFeaturePoints = preferences.getBoolean("show_ar_points", false);
         loadHistory();
         buildUi();
         logEvent("fWave запущен " + BuildConfig.VERSION_NAME);
@@ -239,25 +250,107 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
     public void onStartStopFromCompose() { if (passActive) finishPass(); else setAnchor(); }
 
     public void markCornerFromCompose() {
-        if(!passActive||firstAnchor==null||!mapReady)return;PoseData pose=latestPose.get();
-        if(pose==null||!pose.tracking){PoseData last=lastGoodPose.get();long age=android.os.SystemClock.elapsedRealtime()-lastGoodPoseAtMs;if(last!=null&&age>=0&&age<=3000)pose=last;else{Toast.makeText(this,"AR-трекинг временно недоступен. Повторите отметку позже.",Toast.LENGTH_SHORT).show();return;}}
-        float dx=pose.x-firstAnchor.x,dz=pose.z-firstAnchor.z,x=mapOriginX+dx*mapRightX+dz*mapRightZ,y=mapOriginY+dx*mapForwardX+dz*mapForwardZ;
-        pendingRoomCorners.add(new CornerMark(x,y,0,0));int count=pendingRoomCorners.size();
-        if(count<3){updateComposeState();mapView.postInvalidate();Toast.makeText(this,count==1?"Перейдите ко второму углу комнаты":"Перейдите к третьему углу комнаты",Toast.LENGTH_LONG).show();return;}
+        if(!passActive||firstAnchor==null||!mapReady)return;
+        PoseData pose=latestPose.get();
+        if(pose==null||!pose.tracking){
+            PoseData last=lastGoodPose.get();
+            long age=android.os.SystemClock.elapsedRealtime()-lastGoodPoseAtMs;
+            if(last!=null&&age>=0&&age<=3000)pose=last;
+            else{
+                Toast.makeText(this,"AR-трекинг временно недоступен. Повторите отметку позже.",Toast.LENGTH_SHORT).show();
+                return;
+            }
+        }
+        float dx=pose.x-firstAnchor.x,dz=pose.z-firstAnchor.z;
+        float x=mapOriginX+dx*mapRightX+dz*mapRightZ;
+        float y=mapOriginY+dx*mapForwardX+dz*mapForwardZ;
+        addManualCorner(x,y,"телефон");
+    }
+
+    // Preview taps are converted to ARCore display coordinates and processed on the GL thread.
+    public void markCornerAtPreview(float xPx,float yPx) {
+        if(!passActive||firstAnchor==null||!mapReady||glView==null)return;
+        int viewWidth=glView.getWidth(),viewHeight=glView.getHeight();
+        if(viewWidth<=0||viewHeight<=0||surfaceWidth<=0||surfaceHeight<=0)return;
+        float sx=xPx*surfaceWidth/viewWidth;
+        float sy=yPx*surfaceHeight/viewHeight;
+        float top=surfaceHeight-previewY-previewHeight;
+        float hitX=sx-previewX;
+        float hitY=sy-top;
+        if(hitX<0||hitY<0||hitX>=previewWidth||hitY>=previewHeight)return;
+        pendingPreviewTap.set(new float[]{hitX,hitY});
+    }
+
+    private void processPreviewHitTest(Frame frame) {
+        float[] tap=pendingPreviewTap.getAndSet(null);
+        if(tap==null||!passActive||firstAnchor==null||!mapReady)return;
+        try {
+            List<HitResult> hits=frame.hitTest(tap[0],tap[1]);
+            HitResult chosen=null;
+            for(HitResult hit:hits){
+                com.google.ar.core.Trackable trackable=hit.getTrackable();
+                if(trackable instanceof Plane){
+                    Plane plane=(Plane)trackable;
+                    if(plane.getType()==Plane.Type.VERTICAL
+                            &&plane.getTrackingState()==TrackingState.TRACKING
+                            &&plane.getSubsumedBy()==null
+                            &&plane.isPoseInPolygon(hit.getHitPose())){
+                        chosen=hit;
+                        break;
+                    }
+                }else if(chosen==null&&(trackable instanceof DepthPoint||trackable instanceof Point)){
+                    chosen=hit;
+                }
+            }
+            if(chosen==null){
+                handler.post(()->Toast.makeText(this,
+                        "ARCore не нашёл поверхность в этой точке. Наведите на стену и попробуйте ещё раз.",
+                        Toast.LENGTH_SHORT).show());
+                return;
+            }
+            float[] world=chosen.getHitPose().getTranslation();
+            float dx=world[0]+poseOffsetX-firstAnchor.x;
+            float dz=world[2]+poseOffsetZ-firstAnchor.z;
+            float x=mapOriginX+dx*mapRightX+dz*mapRightZ;
+            float y=mapOriginY+dx*mapForwardX+dz*mapForwardZ;
+            handler.post(()->addManualCorner(x,y,"касание превью"));
+        }catch(Exception e){
+            handler.post(()->Toast.makeText(this,"Не удалось определить точку ARCore.",Toast.LENGTH_SHORT).show());
+            logEvent("Ошибка hitTest: "+e.getClass().getSimpleName()+": "+e.getMessage());
+        }
+    }
+
+    private void addManualCorner(float x,float y,String source) {
+        if(!passActive||firstAnchor==null||!mapReady)return;
+        pendingRoomCorners.add(new CornerMark(x,y,0,0));
+        int count=pendingRoomCorners.size();
+        if(count<3){
+            updateComposeState();mapView.postInvalidate();
+            Toast.makeText(this,count==1?"Отметьте второй угол комнаты":"Отметьте третий угол комнаты",Toast.LENGTH_LONG).show();
+            logEvent("Угол комнаты отмечен: "+source);
+            return;
+        }
         CornerMark p1=pendingRoomCorners.get(0),p2=pendingRoomCorners.get(1),p3=pendingRoomCorners.get(2);
         float rawAx=p2.x-p1.x,rawAy=p2.y-p1.y,len=(float)Math.hypot(rawAx,rawAy);
-        if(len<1){pendingRoomCorners.remove(2);updateComposeState();mapView.postInvalidate();Toast.makeText(this,"Первая сторона слишком короткая. Первые две точки сохранены.",Toast.LENGTH_SHORT).show();return;}
+        if(len<1){
+            pendingRoomCorners.remove(2);updateComposeState();mapView.postInvalidate();
+            Toast.makeText(this,"Первая сторона слишком короткая. Первые две точки сохранены.",Toast.LENGTH_SHORT).show();return;
+        }
         float angle=snapRoomAxisAngle((float)Math.atan2(rawAy,rawAx));
         float ux=(float)Math.cos(angle),uy=(float)Math.sin(angle);
         float p2x=p1.x+ux*len,p2y=p1.y+uy*len;
         float vx=-uy,vy=ux,bx=p3.x-p2x,by=p3.y-p2y,side=bx*vx+by*vy;
-        if(Math.abs(side)<1){pendingRoomCorners.remove(2);updateComposeState();mapView.postInvalidate();Toast.makeText(this,"Третья точка слишком близко к первой стороне. Первые две сохранены — отойдите от неё минимум на 1 м.",Toast.LENGTH_LONG).show();return;}
+        if(Math.abs(side)<1){
+            pendingRoomCorners.remove(2);updateComposeState();mapView.postInvalidate();
+            Toast.makeText(this,"Третья точка слишком близко к первой стороне. Первые две сохранены — отойдите от неё минимум на 1 м.",Toast.LENGTH_LONG).show();return;
+        }
         if(side<0){vx=-vx;vy=-vy;}
         float w=Math.abs(side),p3x=p2x+vx*w,p3y=p2y+vy*w,p4x=p1.x+vx*w,p4y=p1.y+vy*w;
-        // Keep the measured length and width, but align the first side to the existing room axis.
         Room room=new Room(new float[]{p1.x,p2x,p3x,p4x},new float[]{p1.y,p2y,p3y,p4y});
         detectRoomDoorways(room,samples);manualRooms.add(room);pendingRoomCorners.clear();
-        refreshRoomDisplay();updateComposeState();mapView.postInvalidate();logEvent(String.format(Locale.US,"Комната построена: %.2f × %.2f м",len,w));Toast.makeText(this,"Комната добавлена",Toast.LENGTH_SHORT).show();
+        refreshRoomDisplay();updateComposeState();mapView.postInvalidate();
+        logEvent(String.format(Locale.US,"Комната построена: %.2f × %.2f м (последняя отметка: %s)",len,w,source));
+        Toast.makeText(this,"Комната добавлена",Toast.LENGTH_SHORT).show();
     }
     // Existing rooms establish the common wall direction for the whole floor plan.
     // Correct only small angular deviations; larger differences may be genuine geometry.
@@ -806,6 +899,17 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
         GLES20.glAttachShader(cameraProgram, vs);
         GLES20.glAttachShader(cameraProgram, fs);
         GLES20.glLinkProgram(cameraProgram);
+        String overlayVertex = "attribute vec4 aPosition; uniform mat4 uMvp; void main(){ gl_Position=uMvp*aPosition; gl_PointSize=5.0; }";
+        String overlayFragment = "precision mediump float; uniform vec4 uColor; void main(){ gl_FragColor=uColor; }";
+        int ovs=compileShader(GLES20.GL_VERTEX_SHADER,overlayVertex);
+        int ofs=compileShader(GLES20.GL_FRAGMENT_SHADER,overlayFragment);
+        overlayProgram=GLES20.glCreateProgram();
+        GLES20.glAttachShader(overlayProgram,ovs);
+        GLES20.glAttachShader(overlayProgram,ofs);
+        GLES20.glLinkProgram(overlayProgram);
+        overlayPositionHandle=GLES20.glGetAttribLocation(overlayProgram,"aPosition");
+        overlayMvpHandle=GLES20.glGetUniformLocation(overlayProgram,"uMvp");
+        overlayColorHandle=GLES20.glGetUniformLocation(overlayProgram,"uColor");
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTextureId);
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
@@ -863,6 +967,7 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 GLES20.glViewport(0, 0, surfaceWidth, surfaceHeight);
             }
             Frame frame = session.update();
+            processPreviewHitTest(frame);
             com.google.ar.core.Camera camera = frame.getCamera();
             frame.transformCoordinates2d(Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES, ndcCoordinates, Coordinates2d.TEXTURE_NORMALIZED, transformedCoordinates);
             quadTexCoords.position(0);
@@ -908,7 +1013,67 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
             GLES20.glDisableVertexAttribArray(pos);
             GLES20.glDisableVertexAttribArray(uv);
+            if(showDetectedPlanes||showFeaturePoints)drawArOverlays(frame,camera);
         } catch (CameraNotAvailableException | IllegalStateException ignored) { }
+    }
+
+    private void drawArOverlays(Frame frame,com.google.ar.core.Camera camera) {
+        if(overlayProgram==0)return;
+        float[] view=new float[16],projection=new float[16],mvp=new float[16];
+        camera.getViewMatrix(view,0);
+        camera.getProjectionMatrix(projection,0,.05f,50f);
+        android.opengl.Matrix.multiplyMM(mvp,0,projection,0,view,0);
+        GLES20.glViewport(previewX,previewY,previewWidth,previewHeight);
+        GLES20.glUseProgram(overlayProgram);
+        GLES20.glUniformMatrix4fv(overlayMvpHandle,1,false,mvp,0);
+        GLES20.glEnable(GLES20.GL_BLEND);
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA,GLES20.GL_ONE_MINUS_SRC_ALPHA);
+        GLES20.glLineWidth(2f);
+        if(showDetectedPlanes){
+            for(Plane plane:session.getAllTrackables(Plane.class)){
+                if(plane.getTrackingState()!=TrackingState.TRACKING||plane.getSubsumedBy()!=null)continue;
+                FloatBuffer polygon=plane.getPolygon();
+                if(polygon==null)continue;
+                FloatBuffer vertices=polygon.duplicate();
+                int count=vertices.remaining()/2;
+                if(count<3)continue;
+                float[] xyz=new float[count*3];
+                for(int i=0;i<count;i++){
+                    float lx=vertices.get(),lz=vertices.get();
+                    float[] world=plane.getCenterPose().transformPoint(new float[]{lx,0f,lz});
+                    xyz[i*3]=world[0];xyz[i*3+1]=world[1];xyz[i*3+2]=world[2];
+                }
+                FloatBuffer buffer=floatBuffer(xyz);
+                GLES20.glUniform4f(overlayColorHandle,
+                        plane.getType()==Plane.Type.VERTICAL?.20f:.98f,
+                        plane.getType()==Plane.Type.VERTICAL?.88f:.66f,
+                        plane.getType()==Plane.Type.VERTICAL?1f:.18f,.95f);
+                GLES20.glEnableVertexAttribArray(overlayPositionHandle);
+                GLES20.glVertexAttribPointer(overlayPositionHandle,3,GLES20.GL_FLOAT,false,0,buffer);
+                GLES20.glDrawArrays(GLES20.GL_LINE_LOOP,0,count);
+                GLES20.glDisableVertexAttribArray(overlayPositionHandle);
+            }
+        }
+        if(showFeaturePoints){
+            PointCloud cloud=null;
+            try{cloud=frame.acquirePointCloud();}
+            catch(com.google.ar.core.exceptions.NotYetAvailableException ignored){}
+            if(cloud!=null){
+                try{
+                    FloatBuffer points=cloud.getPoints();
+                    int count=points.remaining()/4;
+                    if(count>0){
+                        points.position(0);
+                        GLES20.glUniform4f(overlayColorHandle,1f,.78f,.18f,.95f);
+                        GLES20.glEnableVertexAttribArray(overlayPositionHandle);
+                        GLES20.glVertexAttribPointer(overlayPositionHandle,3,GLES20.GL_FLOAT,false,4*4,points);
+                        GLES20.glDrawArrays(GLES20.GL_POINTS,0,count);
+                        GLES20.glDisableVertexAttribArray(overlayPositionHandle);
+                    }
+                }finally{cloud.release();}
+            }
+        }
+        GLES20.glDisable(GLES20.GL_BLEND);
     }
 
     private String formatTrackingDiagnostic(com.google.ar.core.Camera camera, TrackingState state) {
@@ -1579,6 +1744,8 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             super(context);
             setBackgroundColor(0xff101f26);
             followTrajectory = preferences.getBoolean("follow_trajectory", false);
+            showDetectedPlanes = preferences.getBoolean("show_ar_planes", false);
+            showFeaturePoints = preferences.getBoolean("show_ar_points", false);
             setContentDescription("Карта измерений. Кнопка в левом верхнем углу включает следование за траекторией.");
             scaleDetector = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 @Override public boolean onScale(ScaleGestureDetector detector) {
@@ -1649,6 +1816,14 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                             followTrajectory = !followTrajectory;
                             preferences.edit().putBoolean("follow_trajectory", followTrajectory).apply();
                             if (followTrajectory) { panX = panY = 0f; userRotation = 0f; }
+                            invalidate();
+                        } else if(historyItem==null&&event.getX()<=dp(58)&&event.getY()>dp(55)&&event.getY()<=dp(104)) {
+                            showDetectedPlanes=!showDetectedPlanes;
+                            preferences.edit().putBoolean("show_ar_planes",showDetectedPlanes).apply();
+                            invalidate();
+                        } else if(historyItem==null&&event.getX()<=dp(58)&&event.getY()>dp(105)&&event.getY()<=dp(154)) {
+                            showFeaturePoints=!showFeaturePoints;
+                            preferences.edit().putBoolean("show_ar_points",showFeaturePoints).apply();
                             invalidate();
                         } else {
                             selectAt(event.getX(), event.getY());
@@ -1880,7 +2055,11 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
             if(passActive&&!pendingRoomCorners.isEmpty()&&!historyMode){paint.setColor(0xffffc247);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(2)/scale);for(CornerMark c:pendingRoomCorners)canvas.drawCircle(c.x,c.y,dp(9)/scale,paint);paint.setStyle(Paint.Style.FILL);}
             if(passActive && pendingRoomCorners.size() == 2 && !historyMode) drawPendingRoomDraft(canvas, scale);
             canvas.restore();
-            if (!historyMode) drawFollowButton(canvas, w, h);
+            if (!historyMode) {
+                drawFollowButton(canvas, w, h);
+                drawOverlayToggle(canvas,dp(30),dp(80),showDetectedPlanes,true);
+                drawOverlayToggle(canvas,dp(30),dp(130),showFeaturePoints,false);
+            }
             if(showHint){String[] lines={"Включите освещение.","Встаньте у точки доступа.","Нажмите СТАРТ.","Телефон держите вертикально.","Двигайтесь медленно.","Телефон поворачивайте плавно."};paint.setColor(0xeef0f4f5);paint.setTextSize(dp(18));paint.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));paint.setTextAlign(Paint.Align.CENTER);float lineHeight=dp(25);float y=h*.5f-(lines.length-1)*lineHeight*.5f;for(String line:lines){canvas.drawText(line,w*.5f,y,paint);y+=lineHeight;}paint.setTextAlign(Paint.Align.LEFT);paint.setTypeface(Typeface.DEFAULT);}
         }
 
@@ -1923,6 +2102,31 @@ public class MainActivity extends ComponentActivity implements GLSurfaceView.Ren
                 float t = (float)i / steps;
                 canvas.drawCircle(x1 + dx * t, y1 + dy * t, radius, paint);
             }
+        }
+
+        private void drawOverlayToggle(Canvas canvas,float cx,float cy,boolean enabled,boolean planes) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(enabled?0xffb8e6c4:0xe629414a);
+            canvas.drawCircle(cx,cy,dp(21),paint);
+            paint.setColor(enabled?0xff10252b:Color.WHITE);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(2));
+            if(planes){
+                android.graphics.Path path=new android.graphics.Path();
+                path.moveTo(cx-dp(11),cy-dp(6));path.lineTo(cx+dp(3),cy-dp(12));
+                path.lineTo(cx+dp(12),cy-dp(6));path.lineTo(cx-dp(2),cy);
+                path.close();canvas.drawPath(path,paint);
+                path.reset();path.moveTo(cx-dp(11),cy+dp(1));path.lineTo(cx+dp(3),cy+dp(7));
+                path.lineTo(cx+dp(12),cy+dp(1));canvas.drawPath(path,paint);
+                canvas.drawLine(cx-dp(11),cy-dp(6),cx-dp(11),cy+dp(1),paint);
+                canvas.drawLine(cx+dp(3),cy-dp(12),cx+dp(3),cy+dp(7),paint);
+                canvas.drawLine(cx+dp(12),cy-dp(6),cx+dp(12),cy+dp(1),paint);
+            }else{
+                for(int row=-1;row<=1;row++)for(int col=-1;col<=1;col++){
+                    canvas.drawCircle(cx+col*dp(7),cy+row*dp(7),dp(2),paint);
+                }
+            }
+            paint.setStyle(Paint.Style.FILL);
         }
 
         private void drawFollowButton(Canvas canvas, float width, float height) {
